@@ -1,0 +1,9 @@
+
+*
+!Dockerfile
+!nginx.conf
+!dist/
+!dist/index.html
+!dist/assets/
+!dist/assets/**
+!dist/klm-logo.png

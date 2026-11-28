@@ -1,0 +1,6 @@
+FROM nginx:alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+# LIGHT releases already include the production build.
+COPY dist/index.html /usr/share/nginx/html/index.html
+COPY dist/assets/ /usr/share/nginx/html/assets/
+COPY dist/klm-logo.png /usr/share/nginx/html/klm-logo.png

@@ -1,0 +1,26 @@
+services:
+  backend:
+    build: ./backend
+    container_name: klm-backend
+    env_file: .env
+    volumes:
+      - ./storage:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: klm-frontend
+    ports:
+      - "8080:80"
+    volumes:
+      - ./frontend/public/badges:/usr/share/nginx/html/badges:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
