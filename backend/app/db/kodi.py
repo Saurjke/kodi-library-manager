@@ -1,9 +1,14 @@
 from sqlalchemy import create_engine
+from sqlalchemy.engine import URL
 from app.core.config import settings
 
-url = (
-    f"mysql+pymysql://{settings.kodi_db_user}:{settings.kodi_db_password}"
-    f"@{settings.kodi_db_host}:{settings.kodi_db_port}/{settings.kodi_db_name}"
-    "?charset=utf8mb4"
+url = URL.create(
+    'mysql+pymysql',
+    username=settings.kodi_db_user,
+    password=settings.kodi_db_password,
+    host=settings.kodi_db_host,
+    port=settings.kodi_db_port,
+    database=settings.kodi_db_name,
+    query={'charset': 'utf8mb4'},
 )
 kodi_engine = create_engine(url, pool_pre_ping=True, pool_recycle=1800, future=True)

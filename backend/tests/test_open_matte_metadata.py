@@ -1,7 +1,5 @@
 """Explicit Kodi edition markers; aspect ratio must never be used as a proxy."""
 from sqlalchemy import create_engine, text
-import sys, types
-sys.modules.setdefault("app.db.kodi", types.SimpleNamespace(kodi_engine=None))
 from app.repositories import kodi_repository
 
 

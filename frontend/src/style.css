@@ -64,7 +64,6 @@ aside nav a{display:flex;align-items:center;gap:12px;padding:11px 12px;min-heigh
 :is(.view-switch,.size-switch) > button{
   display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;padding:0;
   border:0;border-radius:7px;background:transparent;color:var(--palette-ink-76);cursor:pointer;
-  transition:background var(--motion-interactive),color var(--motion-interactive);
 }
 :is(.view-switch,.size-switch) > button:hover:not(.chosen){background:var(--palette-surface-62);color:var(--palette-ink-77)}
 :is(.view-switch,.size-switch) > button.chosen{background:var(--palette-surface-63);color:var(--palette-white);box-shadow:var(--shadow-sm)}
@@ -192,7 +191,7 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
   border-color:color-mix(in srgb,var(--palette-line-44) 78%,var(--palette-ink-75));
 }
 .dubbing-row-action:active{transform:translateY(1px)}
-.dubbing-add .dubbing-add-input{
+:is(.dubbing-add,.dubbing-rename-field) .dubbing-add-input{
   min-width:min(200px,100%);
   min-height:40px;
   padding:0 12px;
@@ -218,7 +217,7 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .dubbing-add .dubbing-add-button:disabled{
   opacity:1;cursor:default;background:var(--action-disabled-dark);border-color:var(--palette-line-73);color:var(--palette-ink-16);
 }
-:root[data-theme="light"] .dubbing-add .dubbing-add-input{
+:root[data-theme="light"] :is(.dubbing-add,.dubbing-rename-field) .dubbing-add-input{
   background:var(--input-surface-light);color:var(--ink-light);border-color:var(--palette-line-74);
 }
 :root[data-theme="light"] .dubbing-add .dubbing-add-button:disabled{
@@ -599,10 +598,119 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .rating-chart-legend button.muted{opacity:.4}
 .rating-chart-legend button strong{color:var(--palette-white)}
 .rating-chart-legend i,.rating-chart-detail i,.rating-pie-legend i{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
-.rating-chart-plot{width:100%;min-width:0}
-.rating-chart-plot svg{display:block;width:100%;height:auto;overflow:visible}
 .rating-chart-detail{min-height:34px;font-size:11px;color:var(--palette-ink-191);display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .rating-chart-detail span{display:inline-flex;align-items:center;gap:5px;color:var(--palette-ink-192)}
+
+.rating-histogram{
+  --rating-plot-height:clamp(108px,18vw,180px);
+  container-type:inline-size;
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  gap:8px;
+  font-variant-numeric:tabular-nums;
+}
+.rating-scale{
+  height:var(--rating-plot-height);
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  align-items:flex-end;
+  color:var(--chart-value-label);
+  font-size:11px;
+  line-height:1;
+}
+.rating-bins{
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(10,minmax(0,1fr));
+}
+.rating-bins::before{
+  content:"";
+  position:absolute;
+  inset:0 0 auto;
+  height:var(--rating-plot-height);
+  pointer-events:none;
+  background-image:linear-gradient(to bottom,var(--chart-grid) 1px,transparent 1px);
+  background-size:100% calc(var(--rating-plot-height) / 4);
+  background-repeat:repeat-y;
+}
+.dashboard .rating-bins > .rating-bin,
+:root[data-theme="light"] .dashboard .rating-bins > .rating-bin{
+  position:relative;
+  display:grid;
+  grid-template-rows:var(--rating-plot-height) auto;
+  min-width:0;
+  padding:0;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:var(--chart-axis-label);
+  box-shadow:none;
+  transition:none;
+  transform:none;
+  filter:none;
+}
+.dashboard .rating-bins > .rating-bin.is-current,
+:root[data-theme="light"] .dashboard .rating-bins > .rating-bin.is-current{
+  background:color-mix(in srgb,var(--chart-rating-movie) 14%,transparent);
+}
+.rating-bin-bars{
+  display:flex;
+  justify-content:center;
+  align-items:flex-end;
+  gap:2px;
+  padding-inline:2px;
+  border-bottom:1px solid var(--chart-grid);
+}
+.rating-bin-bar{
+  width:24%;
+  max-width:18px;
+  border-radius:3px 3px 0 0;
+}
+.rating-bin-label{
+  display:block;
+  padding-block:6px;
+  font-size:11px;
+  line-height:1;
+  white-space:nowrap;
+}
+@container (max-width:330px){
+  .rating-bin:nth-child(even):not(:last-child) .rating-bin-label{visibility:hidden;}
+  .rating-bin-label{font-size:9px;}
+  .rating-bin-bars{gap:1px;padding-inline:1px;}
+}
+.hdr-share-track{
+  display:flex;
+  height:22px;
+  margin-block:15px 10px;
+  overflow:hidden;
+  border-radius:6px;
+  background:var(--chart-ring-track);
+}
+.hdr-share-segment{flex:0 1 0;}
+.hdr-share-segment.is-dimmed{opacity:.4;}
+.hdr-share-legend{display:grid;font-variant-numeric:tabular-nums;}
+.dashboard .hdr-share-legend > .hdr-share-row,
+:root[data-theme="light"] .dashboard .hdr-share-legend > .hdr-share-row{
+  display:grid;
+  grid-template-columns:9px minmax(0,1fr) max-content minmax(5ch,max-content);
+  gap:8px;
+  align-items:center;
+  text-align:left;
+  padding:9px 5px;
+  border:0;
+  border-bottom:1px solid var(--chart-grid);
+  border-radius:0;
+  background:transparent;
+  color:inherit;
+  transform:none;
+  filter:none;
+}
+.dashboard .hdr-share-legend > .hdr-share-row:last-child{border-bottom-color:transparent;}
+.hdr-share-row i{width:9px;height:9px;border-radius:50%;}
+.hdr-share-row span{overflow-wrap:anywhere;}
+.hdr-share-row strong,.hdr-share-row small{text-align:right;}
+.hdr-share-row small{color:var(--chart-axis-label);white-space:nowrap;}
 .rating-chart-empty{padding:90px 0;text-align:center;color:var(--palette-ink-193)}
 .rating-pie{width:min(220px,82%);aspect-ratio:1;border-radius:50%;margin:12px auto 8px;display:grid;place-items:center}
 .rating-pie-center{width:69%;height:69%;border-radius:50%;background:var(--palette-surface-172);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
@@ -646,7 +754,6 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .rating-chart-card .panel-heading>span,.release-heatmap-card .panel-heading>span{display:none}
 .rating-chart-legend{gap:5px}
 .rating-chart-legend button{font-size:10px;padding:5px 6px;gap:5px}
-.rating-chart-plot svg{max-height:240px}
 .rating-chart-detail{font-size:10px;min-height:26px}
 .rating-pie{width:min(154px,70%);margin:6px auto}
 .rating-pie-center strong{font-size:23px}
@@ -886,8 +993,6 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .inline-dubbing-seasons th:first-child,.inline-dubbing-seasons td:first-child{width:68px}
 .inline-dubbing-seasons th:nth-child(2),.inline-dubbing-seasons td:nth-child(2){width:170px}
 .inline-dubbing-seasons td{vertical-align:middle;padding-top:10px;padding-bottom:10px}
-.inline-dubbing-movies th:first-child,.inline-dubbing-movies td:first-child{width:68px}
-.inline-dubbing-movies td{padding-top:8px;padding-bottom:8px}
 
 /* v1.0.17: compact, readable inline dubbing details (catalog tables only). */
 .inline-dubbing-content{padding:22px 30px 28px}
@@ -897,7 +1002,6 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .inline-dubbing-content .dubbing-table tbody tr+tr td{padding-top:20px}
 .inline-dubbing-content .inline-dubbing-seasons th:first-child,
 .inline-dubbing-content .inline-dubbing-seasons td:first-child{width:190px;white-space:nowrap}
-.inline-dubbing-content .inline-dubbing-movies td{padding-top:12px;padding-bottom:12px}
 @media(max-width:700px){.inline-dubbing-content{padding:18px 14px 22px}.inline-dubbing-content .inline-dubbing-seasons th:first-child,.inline-dubbing-content .inline-dubbing-seasons td:first-child{width:100px;white-space:normal}.inline-dubbing-content .dubbing-table thead th{padding:0 8px 16px}.inline-dubbing-content .dubbing-table tbody td{padding-left:8px;padding-right:8px}}
 
 /* v1.0.18 — consistent collection numbering and decade-chart baseline */
@@ -923,35 +1027,33 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .inline-dubbing-content .season-dubbing-chips-all .season-dubbing-chip{max-width:100%}
 @media(max-width:700px){.inline-dubbing-content .inline-dubbing-seasons th:first-child,.inline-dubbing-content .inline-dubbing-seasons td:first-child{width:38px}.inline-dubbing-content .inline-dubbing-seasons th:nth-child(2),.inline-dubbing-content .inline-dubbing-seasons td:nth-child(2){width:105px;white-space:normal}.inline-dubbing-content .inline-dubbing-seasons tbody td{padding:14px 8px}}
 
-/* v1.0.20: inline dubbings use the catalog background and one chip row. */
+/* Expanded catalog rows share one wrapping chip layout. */
 .catalog-table .inline-dubbing-row,
 .catalog-table .inline-dubbing-row > td,
 .catalog-table .inline-dubbing-content,
 .catalog-table .inline-dubbing-content .dubbing-table,
 .catalog-table .inline-dubbing-content .dubbing-table th,
 .catalog-table .inline-dubbing-content .dubbing-table td{background:transparent!important}
-.catalog-table .inline-dubbing-content .season-dubbing-chips{
-  display:flex;flex-wrap:nowrap;overflow:hidden;height:30px;min-width:0;max-width:100%;
+.catalog-table .inline-dubbing-content .season-dubbing-chip{
+  min-height:26px;height:auto;white-space:normal;overflow-wrap:anywhere;
 }
-.catalog-table .inline-dubbing-content .season-dubbing-chip{flex-shrink:0}
-.catalog-table .inline-dubbing-content .season-dubbing-overflow{flex-shrink:0}
 
-/* v1.0.21: clean, two-column expanded dubbing table in the catalog. */
+/* Shared expanded table; series reserve a column for season labels. */
 .catalog-table .inline-dubbing-content{padding:16px!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons{width:100%;table-layout:fixed;border-collapse:collapse}
+.catalog-table .inline-dubbing-content .inline-dubbing-table{width:100%;table-layout:fixed;border-collapse:collapse}
 .catalog-table .inline-dubbing-content .inline-dubbing-seasons th:first-child,
 .catalog-table .inline-dubbing-content .inline-dubbing-seasons td:first-child{width:190px;min-width:0;white-space:nowrap}
 .catalog-table .inline-dubbing-content .inline-dubbing-seasons th:nth-child(2),
 .catalog-table .inline-dubbing-content .inline-dubbing-seasons td:nth-child(2){width:auto;min-width:0}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons thead,
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons thead tr,
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons thead th,
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons thead tr:hover th{background:transparent!important;box-shadow:none!important;filter:none!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons thead th{padding:0 16px 16px!important;border-bottom:1px solid var(--palette-line-35)!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons tbody tr{height:58px!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons tbody td{height:58px!important;box-sizing:border-box;vertical-align:middle!important;padding:8px 16px!important;border-bottom:1px solid var(--palette-line-35)!important;background:transparent!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons tbody tr:last-child td{border-bottom:0!important}
-.catalog-table .inline-dubbing-content .inline-dubbing-seasons tbody tr:hover td{background:transparent!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table thead,
+.catalog-table .inline-dubbing-content .inline-dubbing-table thead tr,
+.catalog-table .inline-dubbing-content .inline-dubbing-table thead th,
+.catalog-table .inline-dubbing-content .inline-dubbing-table thead tr:hover th{background:transparent!important;box-shadow:none!important;filter:none!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table thead th{padding:0 16px 16px!important;border-bottom:1px solid var(--palette-line-35)!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table tbody tr{height:58px!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table tbody td{height:58px!important;box-sizing:border-box;vertical-align:middle!important;padding:8px 16px!important;border-bottom:1px solid var(--palette-line-35)!important;background:transparent!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table tbody tr:last-child td{border-bottom:0!important}
+.catalog-table .inline-dubbing-content .inline-dubbing-table tbody tr:hover td{background:transparent!important}
 @media(max-width:700px){.catalog-table .inline-dubbing-content .inline-dubbing-seasons th:first-child,.catalog-table .inline-dubbing-content .inline-dubbing-seasons td:first-child{width:120px}}
 
 /* v1.1.0: status, synchronization feedback, and truncated-only WALL titles */
@@ -963,7 +1065,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .klm-sync-control{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:190px}
 .klm-sync-button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:40px;transition:background .25s ease,box-shadow .25s ease,transform .2s ease}
 .klm-sync-button:disabled{opacity:1;cursor:progress}
-.klm-sync-running .klm-sync-button{background:var(--palette-surface-190);border-color:var(--palette-line-155);color:var(--palette-ink-216);box-shadow:var(--shadow-sm)}
+.klm-sync-running .klm-sync-button{background:var(--palette-surface-190);border-color:var(--palette-line-155);color:var(--palette-ink-216);box-shadow:none}
 .klm-sync-success .klm-sync-button{background:var(--palette-surface-191);border-color:var(--palette-line-156);color:var(--palette-ink-217)}
 .klm-sync-error .klm-sync-button{background:var(--palette-surface-192);border-color:var(--palette-line-157)}
 .klm-sync-spinner{width:17px;height:17px;flex:0 0 17px;border-radius:50%;border:2px solid var(--palette-line-158);border-top-color:var(--palette-white);animation:klm-sync-rotate .75s linear infinite}
@@ -1452,11 +1554,11 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 
 /* v1.3.8 — stable sidebar icons, including while the main document scrolls. */
 .app>aside{transform:translateZ(0);backface-visibility:hidden;contain:layout paint;}
-.app>aside nav a,.app>aside .changelog-nav{min-height:43px;box-sizing:border-box;align-items:center;text-decoration:none;}
+.app>aside nav a,.app>aside .changelog-nav{min-height:43px;box-sizing:border-box;align-items:center;text-decoration:none;transition:none;}
 .app>aside nav .nav-icon,.app>aside .changelog-nav>.klm-icon{
   flex:0 0 25px;width:25px;height:25px;display:inline-flex;
   align-items:center;justify-content:center;line-height:0;vertical-align:middle;
-  transform:none!important;transition:color var(--motion-interactive) ease;
+  transform:none!important;
 }
 .app>aside nav .nav-icon>.klm-icon{display:block;width:21px;height:21px;flex:none;transform:none!important;}
 .app>aside nav{overscroll-behavior:contain;scrollbar-gutter:stable;}
@@ -1484,10 +1586,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .changelog-details-toggle:hover,.changelog-details-toggle:focus-visible{background:var(--palette-surface-208);border-color:var(--palette-line-168);}
 .changelog-details-toggle .klm-icon{transition:transform .24s ease;}
 .changelog-details-toggle .klm-icon.is-open{transform:rotate(180deg);}
-.changelog-details-body{padding:17px 18px 4px;background:var(--palette-surface-209);border:1px solid var(--palette-line-169);border-radius:12px;margin-top:15px;}
-.changelog-details-body p{margin:0 0 13px;font-size:12px;color:var(--palette-ink-232);font-weight:700;}
-.changelog-details-body ul{margin:0 0 12px;padding-left:21px;display:grid;gap:11px;color:var(--palette-ink-233);font-size:13px;line-height:1.65;}
-.changelog-details-body li::marker{color:var(--palette-ink-234);}
+.changelog-details-body{padding:17px 18px;background:var(--palette-surface-209);border:1px solid var(--palette-line-169);border-radius:12px;margin-top:15px;}
 @media(prefers-reduced-motion:reduce){.changelog-details-toggle .klm-icon{transition:none;}}
 
 /* Catalogue toolbars align search with the segmented controls. */
@@ -1645,7 +1744,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .collections-section .collection-detail-toolbar .collection-detail-sizes{margin-left:0;}
 .collections-section .collection-detail-toolbar .view-switch{margin-left:0;flex-shrink:0;}
 
-/* v1.5.5 — light appearance; the original dark palette remains the default.
+/* Light appearance.
    This layer deliberately leaves media artwork, technical status chips, rating tones,
    charts, and HDR/DV badges in their existing semantic colors. */
 .header-actions{--header-control-height:47px;--header-control-radius:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
@@ -1675,7 +1774,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 :root[data-theme="light"] input::placeholder,:root[data-theme="light"] textarea::placeholder{color:var(--palette-ink-260)}
 :root[data-theme="light"] select{color-scheme:light;scrollbar-color:var(--palette-ink-261) var(--palette-ink-12)}
 :root[data-theme="light"] select option{background:var(--palette-white);color:var(--ink-light)}
-:root[data-theme="light"] button:not(.primary):not(.chosen):not(.danger-icon):not(.dubbing-wall-style):not(:where(.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button)),:root[data-theme="light"] .chip:not(.chosen),:root[data-theme="light"] .toolbar button:not(.chosen):not(:where(.view-switch > button,.size-switch > button)),:root[data-theme="light"] .pagination button{background:var(--palette-surface-232);border-color:var(--palette-line-193);color:var(--palette-ink-262)}
+:root[data-theme="light"] button:not(.primary):not(.chosen):not(.danger-icon):not(.dubbing-wall-style):not(:where(.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.rating-bin,.hdr-share-row)),:root[data-theme="light"] .chip:not(.chosen),:root[data-theme="light"] .toolbar button:not(.chosen):not(:where(.view-switch > button,.size-switch > button,.rating-bin,.hdr-share-row)),:root[data-theme="light"] .pagination button{background:var(--palette-surface-232);border-color:var(--palette-line-193);color:var(--palette-ink-262)}
 :root[data-theme="light"] .theme-switch button:not(.chosen),
 :root[data-theme="light"] :is(.view-switch,.size-switch) > button:not(.chosen){background:transparent;border:0;color:var(--palette-ink-263)}
 :root[data-theme="light"] :is(.view-switch,.size-switch) > button:not(.chosen):hover{
@@ -1683,7 +1782,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 }
 :root[data-theme="light"] button.chosen,:root[data-theme="light"] .chip.chosen,:root[data-theme="light"] .view-switch button.chosen,:root[data-theme="light"] .size-switch button.chosen{background:var(--action-accent);color:var(--palette-white);border-color:var(--action-accent)}
 :root[data-theme="light"] button:not(:disabled):hover{filter:none}
-:root[data-theme="light"] button:not(.chosen):not(.primary):not(.dubbing-wall-style):not(:where(.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button)):hover,:root[data-theme="light"] .chip:not(.chosen):hover{background:var(--palette-surface-233);color:var(--palette-ink-264);border-color:var(--palette-line-194)}
+:root[data-theme="light"] button:not(.chosen):not(.primary):not(.dubbing-wall-style):not(:where(.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.rating-bin,.hdr-share-row)):hover,:root[data-theme="light"] .chip:not(.chosen):hover{background:var(--palette-surface-233);color:var(--palette-ink-264);border-color:var(--palette-line-194)}
 :root[data-theme="light"] .filter-divider{background:var(--palette-surface-234)}
 :root[data-theme="light"] .table-wrap,:root[data-theme="light"] .catalog-table,:root[data-theme="light"] .collections-table{background:var(--palette-white);color:var(--palette-ink-265)}
 :root[data-theme="light"] th,:root[data-theme="light"] .catalog-table th,:root[data-theme="light"] .dubbing-table th{background:var(--palette-surface-235);color:var(--palette-ink-266);border-color:var(--palette-line-195)}
@@ -1714,8 +1813,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 :root[data-theme="light"] .changelog-card-head,:root[data-theme="light"] .changelog-section-title h3{color:var(--palette-ink-280)}
 :root[data-theme="light"] .changelog-details{border-color:var(--palette-line-207)}
 :root[data-theme="light"] .changelog-details-toggle,:root[data-theme="light"] .changelog-details-body{background:var(--palette-surface-245);color:var(--palette-ink-281);border-color:var(--palette-line-208)}
-:root[data-theme="light"] .changelog-details-body p{color:var(--palette-ink-282)}
-:root[data-theme="light"] .changelog-details-body ul,:root[data-theme="light"] .changelog-change{color:var(--palette-ink-283)}
+:root[data-theme="light"] .changelog-change{color:var(--palette-ink-283)}
 :root[data-theme="light"] .changelog-show-all{background:var(--palette-surface-237);color:var(--palette-ink-284);border-color:var(--palette-line-209)}
 :root[data-theme="light"] .bar-track,:root[data-theme="light"] .watch-track{background:var(--palette-surface-246)}
 :root[data-theme="light"] .donut-hole{background:var(--palette-white)}
@@ -1860,7 +1958,6 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 :root[data-theme="light"] .dubbings-panel,
 :root[data-theme="light"] .dubbing-table,
 :root[data-theme="light"] .inline-dubbing-seasons,
-:root[data-theme="light"] .inline-dubbing-movies,
 :root[data-theme="light"] .audio-line,
 :root[data-theme="light"] .season-segment{background:var(--palette-white);color:var(--palette-ink-325);border-color:var(--palette-ink-233)}
 :root[data-theme="light"] .season-segment-button:not(.chosen){background:transparent!important;color:var(--palette-ink-326)!important}
@@ -1909,23 +2006,25 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
   outline:2px solid var(--focus-outline);outline-offset:2px;
 }
 .release-dialog:focus{outline:none}
-.dubbing-delete-dialog{width:min(480px,100%)}
-.dubbing-delete-dialog p{overflow-wrap:anywhere}
-.dubbing-delete-dialog .release-actions{justify-content:flex-end}
-.release-dialog.dubbing-delete-dialog button.dubbing-confirm-action{
+.dubbing-dialog{width:min(480px,100%)}
+.dubbing-dialog p{overflow-wrap:anywhere}
+.dubbing-rename-field{display:grid;gap:7px;}
+.dubbing-dialog form > .error{margin-top:14px;}
+.dubbing-dialog .release-actions{justify-content:flex-end}
+.release-dialog.dubbing-dialog button.dubbing-confirm-action{
   padding:10px 15px;border:1px solid var(--palette-line-44);border-radius:10px;
   background:var(--palette-surface-60);color:var(--palette-ink-75);font-weight:650;cursor:pointer;
 }
-.release-dialog.dubbing-delete-dialog button.dubbing-confirm-action:hover:not(:disabled){
+.release-dialog.dubbing-dialog button.dubbing-confirm-action:hover:not(:disabled){
   background:color-mix(in srgb,var(--palette-surface-60) 86%,var(--palette-ink-75));
 }
-:root[data-theme="light"] .release-dialog.dubbing-delete-dialog button.dubbing-confirm-action{
+:root[data-theme="light"] .release-dialog.dubbing-dialog button.dubbing-confirm-action{
   background:var(--palette-surface-258);color:var(--palette-ink-322);border-color:var(--palette-line-222);
 }
-:root[data-theme="light"] .release-dialog.dubbing-delete-dialog button.dubbing-confirm-action:hover:not(:disabled){
+:root[data-theme="light"] .release-dialog.dubbing-dialog button.dubbing-confirm-action:hover:not(:disabled){
   background:var(--palette-surface-259);color:var(--palette-ink-323);border-color:var(--palette-line-223);
 }
-.dubbing-delete-dialog button:disabled{opacity:.65;cursor:default!important;transform:none!important}
+.dubbing-dialog button:disabled{opacity:.65;cursor:default!important;transform:none!important}
 .release-dialog .release-secondary{background:var(--palette-surface-166)!important;color:var(--palette-ink-340)!important;border-color:var(--palette-line-231)!important}
 :root[data-theme="light"] .release-backdrop{background:var(--palette-surface-264)}
 :root[data-theme="light"] .release-dialog{background:var(--palette-white);color:var(--palette-ink-343);border:1px solid var(--palette-line-232);box-shadow:var(--shadow-modal)}
@@ -2170,7 +2269,7 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
   background:var(--palette-surface-294)!important;
   border-color:var(--palette-line-258)!important;
   color:var(--palette-ink-374)!important;
-  box-shadow:var(--shadow-sm)!important;
+  box-shadow:none!important;
 }
 :root[data-theme="light"] .klm-sync-running .klm-sync-spinner {
   border-color:var(--palette-line-259);border-top-color:var(--palette-line-260);
@@ -2354,13 +2453,21 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
   opacity:0!important;visibility:hidden!important;
 }
 
+/* Keep the pointer target and its colors stable while the catalogue changes view. */
+:is(.view-switch,.size-switch,.theme-switch) > button {
+  transition:none;
+}
+:is(.view-switch,.size-switch,.theme-switch) > button:not(:disabled):is(:hover,:active) {
+  filter:none;
+  transform:none;
+}
+
+
 /* Consistent help cursor for both chart families in either theme. */
 .dashboard .genre-column,
 .dashboard .genre-column .genre-column-bar-area,
 .dashboard .vertical-col,
 .dashboard .vertical-col .vertical-track {cursor:help!important;}
-.rating-chart-plot .klm-rating-hover-point {stroke:var(--palette-line-273);}
-:root[data-theme="light"] .rating-chart-plot .klm-rating-hover-point {stroke:var(--palette-white);}
 
 /* Disclosure control never gains a hover or focus shadow after reopening. */
 .changelog-details-toggle,
@@ -2612,4 +2719,8 @@ html{scrollbar-gutter:stable}
 @media(prefers-reduced-motion:reduce){
   .replacement-item:hover,.library-health-track button:hover:not(:disabled) {transform:none}
   .replacement-item,.library-health-track button {transition:none}
+}
+
+@media(max-width:480px){
+  .replacement-section .panel-heading{flex-wrap:wrap;}
 }
