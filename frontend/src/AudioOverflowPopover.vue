@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {audioFormatLabel} from './i18n';
 import { ref, computed, onBeforeUnmount } from 'vue';
 import { ChevronDown } from '@lucide/vue';
 defineProps<{title:string;label:string;items:{name:string;value:number}[]}>();
@@ -39,6 +40,6 @@ onBeforeUnmount(()=>{cancelClose();window.removeEventListener('keydown',onEscape
 <template>
   <span class="audio-overflow klm-audio-portal">
     <button ref="trigger" type="button" class="audio-overflow-trigger" :aria-expanded="visible" @mouseenter="follow" @mousemove="follow" @mouseleave="leave" @focus="focus" @blur="leave" @click.stop="toggle">{{label}} ({{items.length}}) <ChevronDown :size="13" aria-hidden="true"/></button>
-    <Teleport to="body"><div v-if="visible" ref="panel" class="audio-overflow-popover klm-audio-popover-fixed" :style="{top:pos.top+'px',left:pos.left+'px'}" role="region" :aria-label="title" tabindex="0" @mouseenter="enterPanel" @mouseleave="leave" @focusin="cancelClose" @focusout="leave"><b>{{title}}</b><div v-for="item in items" :key="item.name"><span>{{item.name}}</span><strong>{{item.value}}</strong></div></div></Teleport>
+    <Teleport to="body"><div v-if="visible" ref="panel" class="audio-overflow-popover klm-audio-popover-fixed" :style="{top:pos.top+'px',left:pos.left+'px'}" role="region" :aria-label="title" tabindex="0" @mouseenter="enterPanel" @mouseleave="leave" @focusin="cancelClose" @focusout="leave"><b>{{title}}</b><div v-for="item in items" :key="item.name"><span>{{audioFormatLabel(item.name)}}</span><strong>{{item.value}}</strong></div></div></Teleport>
   </span>
 </template>

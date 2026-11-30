@@ -5,6 +5,7 @@ from sqlalchemy import text
 from app.db.kodi import kodi_engine
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
+from app.services.catalog_filters import RESOLUTION_RANK, video_filter_clauses
 
 def year(v):
     try:
@@ -182,25 +183,15 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
     if '1080p' in filters:clauses.append("resolution='1080p'")
     if '4k' in filters:clauses.append("resolution='4K'")
     if 'lc' in filters:clauses.append("resolution NOT IN ('4K','1080p') AND resolution IS NOT NULL")
-    if 'sdr' in filters:clauses.append("LOWER(TRIM(COALESCE(hdr,''))) IN ('','sdr','unknown','неизвестно','none','null','-','—')")
-    for token,expr in {'hdr':"LOWER(COALESCE(hdr,'')) LIKE '%hdr%'",'hdr10':"LOWER(COALESCE(hdr,'')) LIKE '%hdr10%' AND LOWER(COALESCE(hdr,'')) NOT LIKE '%hdr10+%' AND LOWER(COALESCE(hdr,'')) NOT LIKE '%hdr10plus%'",'dolbyvision':"(LOWER(COALESCE(hdr,'')) LIKE '%dolby%' OR LOWER(COALESCE(hdr,'')) LIKE '%dovi%')",'hdr10plus':"(LOWER(COALESCE(hdr,'')) LIKE '%hdr10+%' OR LOWER(COALESCE(hdr,'')) LIKE '%hdr10plus%')",'hevc':"(LOWER(COALESCE(video_codec,'')) LIKE '%hevc%' OR LOWER(COALESCE(video_codec,'')) LIKE '%h265%')",'h264':"(LOWER(COALESCE(video_codec,'')) LIKE '%h264%' OR LOWER(COALESCE(video_codec,'')) LIKE '%avc%')",'h265':"(LOWER(COALESCE(video_codec,'')) LIKE '%hevc%' OR LOWER(COALESCE(video_codec,'')) LIKE '%h265%')",'vc1':"(LOWER(COALESCE(video_codec,'')) LIKE '%vc1%' OR LOWER(COALESCE(video_codec,'')) LIKE '%vc-1%')",'av1':"LOWER(COALESCE(video_codec,'')) LIKE '%av1%'",'vp9':"LOWER(COALESCE(video_codec,'')) LIKE '%vp9%'",'mpeg2':"LOWER(COALESCE(video_codec,'')) LIKE '%mpeg2%'",'mpeg4':"(LOWER(COALESCE(video_codec,'')) LIKE '%mpeg4%' OR LOWER(COALESCE(video_codec,'')) LIKE '%xvid%' OR LOWER(COALESCE(video_codec,'')) LIKE '%divx%')"}.items():
-        if token in filters:clauses.append(expr)
-    # Extra codec filters come from distinct codec values in the synced Kodi snapshot.
-    # Restrict the token to alphanumerics and use bound LIKE parameters.
-    import re
-    for i,token in enumerate(sorted(filters)):
-        if token.startswith('raw:') and re.fullmatch(r'[a-z0-9]{1,48}',token[4:]):
-            param=f'rare_codec_{i}'
-            clauses.append(f"LOWER(REPLACE(REPLACE(REPLACE(COALESCE(video_codec,''),'-',''),'.',''),'_','')) LIKE :{param}")
-            args[param]='%'+token[4:]+'%'
+    if 'hdr' in filters:clauses.append("LOWER(COALESCE(hdr,'')) LIKE '%hdr%'")
+    clauses.extend(video_filter_clauses(filters, args))
     if 'animated' in filters:clauses.append("(LOWER(COALESCE(genres,'')) LIKE '%мульт%' OR LOWER(COALESCE(genres,'')) LIKE '%animation%' OR LOWER(COALESCE(genres,'')) LIKE '%анимац%' OR LOWER(COALESCE(genres,'')) LIKE '%anime%' OR LOWER(COALESCE(genres,'')) LIKE '%аниме%')")
     if 'anime' in filters:clauses.append("(LOWER(COALESCE(genres,'')) LIKE '%anime%' OR LOWER(COALESCE(genres,'')) LIKE '%аниме%')")
     if 'new' in filters:clauses.append("date_added IS NOT NULL AND TRIM(date_added) != ''")
     if 'watching' in filters:clauses.append('in_progress > 0')
     if 'cartoons' in filters:clauses.append("(LOWER(COALESCE(genres,'')) LIKE '%мульт%' OR LOWER(COALESCE(genres,'')) LIKE '%animation%' OR LOWER(COALESCE(genres,'')) LIKE '%анимац%')")
     where='WHERE '+' AND '.join(clauses) if clauses else ''
-    resolution_rank="CASE WHEN resolution='4K' THEN 4 WHEN resolution='1080p' THEN 3 WHEN resolution='720p' THEN 2 WHEN resolution IS NULL OR TRIM(resolution)='' THEN 0 ELSE 1 END"
-    order={'new':'date_added','rating':'rating','year':'year','title':'title COLLATE NOCASE','resolution':resolution_rank}.get(sort,'title COLLATE NOCASE') + (' DESC' if desc else ' ASC') + ', title COLLATE NOCASE ASC, id ASC'
+    order={'new':'date_added','rating':'rating','year':'year','title':'title COLLATE NOCASE','resolution':RESOLUTION_RANK}.get(sort,'title COLLATE NOCASE') + (' DESC' if desc else ' ASC') + ', title COLLATE NOCASE ASC, id ASC'
     if 'new' in filters and sort!='resolution':order='datetime(date_added) DESC, id DESC'
     if 'watching' in filters and sort=='title' and not desc:order='datetime(last_played) DESC, id DESC'
     with sqlite_engine.connect() as c:

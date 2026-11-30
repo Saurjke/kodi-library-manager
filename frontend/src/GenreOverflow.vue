@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import {ref,onBeforeUnmount} from 'vue';
+import {genreLabel, t} from './i18n';
+import {computed,ref,onBeforeUnmount} from 'vue';
 const props=defineProps<{genres:string|null|undefined}>();
+const displayGenres=computed(()=>genreLabel(props.genres));
 const trigger=ref<HTMLElement|null>(null);
 const popup=ref<{x:number,y:number}|null>(null);
 
@@ -9,7 +11,7 @@ const popup=ref<{x:number,y:number}|null>(null);
 function showAt(x:number,y:number){
  if(!props.genres)return;
  const viewportWidth=window.innerWidth;
- const width=Math.min(320,Math.max(110,(props.genres.length*6.5)+26),Math.max(0,viewportWidth-24));
+ const width=Math.min(320,Math.max(110,((displayGenres.value??props.genres).length*6.5)+26),Math.max(0,viewportWidth-24));
  const half=width/2;
  popup.value={
   x:Math.min(viewportWidth-half-12,Math.max(half+12,x)),
@@ -28,4 +30,4 @@ function hide(){popup.value=null}
 window.addEventListener('scroll',hide,true);
 onBeforeUnmount(()=>window.removeEventListener('scroll',hide,true));
 </script>
-<template><div ref="trigger" class="genre-cell-text" tabindex="0" :aria-label="'Жанры: '+(genres||'не указаны')" @mouseenter="move" @mousemove="move" @mouseleave="hide" @focus="revealFocus" @blur="hide"><span>{{genres||'—'}}</span><Teleport to="body"><div v-if="popup" class="klm-floating-popover klm-genre-cursor-tooltip" role="tooltip" :style="{top:popup.y+'px',left:popup.x+'px'}">{{genres}}</div></Teleport></div></template>
+<template><div ref="trigger" class="genre-cell-text" tabindex="0" :aria-label="t('Жанры: ')+(displayGenres||t('не указаны'))" @mouseenter="move" @mousemove="move" @mouseleave="hide" @focus="revealFocus" @blur="hide"><span>{{displayGenres||'—'}}</span><Teleport to="body"><div v-if="popup" class="klm-floating-popover klm-genre-cursor-tooltip" role="tooltip" :style="{top:popup.y+'px',left:popup.x+'px'}">{{displayGenres}}</div></Teleport></div></template>

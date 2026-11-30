@@ -1,9 +1,9 @@
-from sqlalchemy.exc import SQLAlchemyError
 from app.services.analytics_helpers import rating_group_index
 from app.services.hdr_analytics import hdr_bucket
 from app.repositories.kodi_repository import KodiRepository
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
+from app.services.catalog_filters import RESOLUTION_RANK, video_filter_clauses
 from sqlalchemy import text
 from datetime import datetime, timezone
 
@@ -47,8 +47,7 @@ class SystemService:
         return {"extended":extra,"success":True,"synced_count":len(rows),"database":info['database'],"synced_at":now}
     def list_movies(self,q=None,page=1,per_page=50,sort='title',filters=None,collection_id=None,year='',genre='',desc=False):
         allowed={'title':'title','year':'year','rating':'rating'}
-        resolution_rank="CASE WHEN resolution='4K' THEN 4 WHEN resolution='1080p' THEN 3 WHEN resolution='720p' THEN 2 WHEN resolution IS NULL OR TRIM(resolution)='' THEN 0 ELSE 1 END"
-        order=(resolution_rank if sort=='resolution' else allowed.get(sort,'title'))+(' DESC' if desc else ' ASC')+', title COLLATE NOCASE ASC, id ASC'
+        order=(RESOLUTION_RANK if sort=='resolution' else allowed.get(sort,'title'))+(' DESC' if desc else ' ASC')+', title COLLATE NOCASE ASC, id ASC'
         where="WHERE instr(klm_casefold(COALESCE(title,'')), klm_casefold(:q)) > 0" if q else ''
         params={'q':q} if q else {}
         conditions=[]
@@ -61,18 +60,8 @@ class SystemService:
         if '1080p' in filters: conditions.append("resolution = '1080p'")
         if 'lc' in filters: conditions.append("resolution NOT IN ('4K','1080p') AND resolution IS NOT NULL")
         if '4k' in filters: conditions.append("resolution = '4K'")
-        if 'sdr' in filters: conditions.append("LOWER(TRIM(COALESCE(hdr,''))) IN ('','sdr','unknown','неизвестно','none','null','-','—')")
         if 'hdr' in filters: conditions.append("(LOWER(COALESCE(hdr,'')) LIKE '%hdr%' OR LOWER(COALESCE(hdr,'')) LIKE '%hlg%')")
-        if 'dolbyvision' in filters: conditions.append("(LOWER(COALESCE(hdr,'')) LIKE '%dolby%' OR LOWER(COALESCE(hdr,'')) LIKE '%dovi%')")
-        tech={'hdr10':"LOWER(COALESCE(hdr,'')) LIKE '%hdr10%' AND LOWER(COALESCE(hdr,'')) NOT LIKE '%hdr10+%' AND LOWER(COALESCE(hdr,'')) NOT LIKE '%hdr10plus%'",'hdr10plus':"(LOWER(COALESCE(hdr,'')) LIKE '%hdr10+%' OR LOWER(COALESCE(hdr,'')) LIKE '%hdr10plus%')",'hevc':"(LOWER(COALESCE(video_codec,'')) LIKE '%hevc%' OR LOWER(COALESCE(video_codec,'')) LIKE '%h265%')",'h264':"(LOWER(COALESCE(video_codec,'')) LIKE '%h264%' OR LOWER(COALESCE(video_codec,'')) LIKE '%avc%')",'h265':"(LOWER(COALESCE(video_codec,'')) LIKE '%hevc%' OR LOWER(COALESCE(video_codec,'')) LIKE '%h265%')",'vc1':"(LOWER(COALESCE(video_codec,'')) LIKE '%vc1%' OR LOWER(COALESCE(video_codec,'')) LIKE '%vc-1%')",'av1':"LOWER(COALESCE(video_codec,'')) LIKE '%av1%'",'vp9':"LOWER(COALESCE(video_codec,'')) LIKE '%vp9%'",'mpeg2':"LOWER(COALESCE(video_codec,'')) LIKE '%mpeg2%'",'mpeg4':"(LOWER(COALESCE(video_codec,'')) LIKE '%mpeg4%' OR LOWER(COALESCE(video_codec,'')) LIKE '%xvid%' OR LOWER(COALESCE(video_codec,'')) LIKE '%divx%')"}
-        for token,expression in tech.items():
-            if token in filters:conditions.append(expression)
-        import re
-        for i,token in enumerate(sorted(filters)):
-            if token.startswith('raw:') and re.fullmatch(r'[a-z0-9]{1,48}',token[4:]):
-                param=f'rare_codec_{i}'
-                conditions.append(f"LOWER(REPLACE(REPLACE(REPLACE(COALESCE(video_codec,''),'-',''),'.',''),'_','')) LIKE :{param}")
-                params[param]='%'+token[4:]+'%'
+        conditions.extend(video_filter_clauses(filters, params))
         if 'anime' in filters: conditions.append("(LOWER(COALESCE(genres,'')) LIKE '%аниме%' OR LOWER(COALESCE(genres,'')) LIKE '%anime%')")
         if 'new' in filters: conditions.append("date_added IS NOT NULL AND TRIM(date_added) != ''")
         if 'watching' in filters: conditions.append("COALESCE(resume_seconds,0)>0 AND COALESCE(play_count,0)=0")

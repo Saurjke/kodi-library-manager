@@ -1017,8 +1017,6 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .inline-dubbing-content .inline-dubbing-seasons td:first-child{width:76px;white-space:nowrap}
 .inline-dubbing-content .inline-dubbing-seasons th:nth-child(2),
 .inline-dubbing-content .inline-dubbing-seasons td:nth-child(2){width:194px;white-space:nowrap}
-.inline-dubbing-content .inline-dubbing-seasons th:nth-child(3),
-.inline-dubbing-content .inline-dubbing-seasons td:nth-child(3){width:auto;min-width:0}
 .inline-dubbing-content .inline-dubbing-seasons thead th{padding:0 16px 18px}
 .inline-dubbing-content .inline-dubbing-seasons tbody td{padding:18px 16px 20px;vertical-align:middle;border-bottom:1px solid var(--palette-line-35)}
 .inline-dubbing-content .inline-dubbing-seasons tbody tr+tr td{padding-top:18px}
@@ -1752,7 +1750,12 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 .theme-switch button{width:37px;height:37px;display:grid;place-items:center;border:0;border-radius:9px;color:var(--palette-ink-250);background:transparent;cursor:pointer}
 .theme-switch button.chosen{background:var(--palette-surface-225);color:var(--palette-white);box-shadow:var(--shadow-sm)}
 .theme-switch button:focus-visible{outline:2px solid var(--palette-line-186);outline-offset:2px}
+.language-switch button{font-size:11px;font-weight:700}
 @media(max-width:650px){header{flex-wrap:wrap;gap:14px}.header-actions{margin-left:auto}}
+@media(max-width:650px){
+  .summary>div.klm-summary-date{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto}
+  .summary .klm-summary-stat strong.date{line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+}
 :root[data-theme="light"]{color-scheme:light;accent-color:var(--palette-ink-251);--klm-light-text:var(--ink-light);--klm-light-secondary:var(--palette-accent-26);--klm-light-border:var(--palette-line-187);--klm-light-surface:var(--palette-white);--klm-light-muted:var(--palette-accent-27);--klm-light-hover:var(--palette-surface-226);scrollbar-color:var(--palette-ink-62) var(--palette-ink-252)}
 :root[data-theme="light"] body{background:var(--palette-surface-227);color:var(--ink-light)}
 :root[data-theme="light"] aside{background:var(--palette-white);border-color:var(--palette-line-188)}
