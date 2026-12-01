@@ -44,7 +44,9 @@ def test_sync_cleans_up_deleted_movies(tmp_path, monkeypatch):
             # The main sync has already replaced the movies from Kodi.
             connection.execute(text('DELETE FROM movies WHERE id=711'))
 
-        catalog_v4.sync_extended()
+        snapshot = catalog_v4.read_extended_catalog()
+        with engine.begin() as connection:
+            catalog_v4.write_extended_catalog(connection, snapshot)
 
         with engine.connect() as connection:
             for table in ('dubbings', 'audio_tracks', 'scan_info'):

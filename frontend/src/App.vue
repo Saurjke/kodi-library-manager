@@ -236,7 +236,7 @@ const smartMedia=ref<'movies'|'series'>('movies');
 const catalogMedia=ref<'movies'|'series'|'collection'>('movies');
 const related=ref<MediaSummary[]>([]);
 const relatedShows=ref<MediaSummary[]>([]);
-const portalVersion='v1.9.0';
+const portalVersion='v1.9.1';
 
 // Detail-only badge preference. Other screens keep the standard KLM chips.
 type DetailBadgeStyle='standard'|'icon-dark'|'split'|'minimal';
@@ -1238,7 +1238,7 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
   </article>
  </section><p v-if="error" class="error" role="alert">{{t(error)}}</p><section v-if="section==='dashboard'" class="dashboard" :aria-busy="dashboardLoading">
   <div class="dash-heading"><div><h2>{{ t('Обзор медиатеки') }}</h2><p>{{ t('Общие количества — из Kodi, характеристики видео — из последней синхронизации') }}</p></div><div class="dash-heading-actions"><div class="dashboard-badge-picker"><DarkSelect v-model="detailBadgeStyle" :label="t('Выбор бейджиков')" :options="detailBadgeOptions.map(option=>({...option,label:t(option.label)}))"/></div><button class="dashboard-refresh-button" :class="{'dashboard-refresh-success':dashboardRefreshFeedback==='success','dashboard-refresh-error':dashboardRefreshFeedback==='error'}" @click="loadDashboard(true)" :disabled="dashboardLoading" :aria-busy="dashboardLoading" aria-live="polite"><span v-if="dashboardRefreshFeedback==='running'" class="klm-sync-spinner" aria-hidden="true"></span><CheckCircle2 v-else-if="dashboardRefreshFeedback==='success'" class="klm-icon" :size="18" aria-hidden="true"/><RefreshCw v-else class="klm-icon" :size="17" aria-hidden="true"/><span>{{dashboardRefreshFeedback==='running'?t('Обновляем…'):dashboardRefreshFeedback==='success'?t('Готово'):dashboardRefreshFeedback==='error'?t('Повторить'):t('Обновить')}}</span></button></div></div>
-  <p v-if="dashboard?.live_error" class="error">{{ t('Не удалось получить текущие количества из Kodi:') }} {{dashboard.live_error}}</p>
+  <p v-if="dashboard?.live_error" class="error">{{ t('Не удалось получить текущие количества из Kodi.') }}</p>
   <div class="dash-metrics"><div v-for="(card,i) in dashboardCards" :key="card.label" v-reveal class="metric-card" :class="'metric-accent-'+i"><div class="metric-card-top"><div class="metric-icon" :class="'metric-'+i"><component :is="dashboardMetricIcons[i]" v-if="dashboardMetricIcons[i]" class="klm-icon" :size="24" aria-hidden="true" /><span v-else>{{['','','','4K','HD','DV'][i]}}</span></div><strong>{{card.value??'—'}}</strong></div><small>{{t(card.label)}}</small></div></div>
   <section class="dash-quicklook" :aria-label="t('Показатели медиатеки')">
     <div v-reveal class="dash-quicklook-card quicklook-accent-4k"><div class="dash-quicklook-head"><div class="dash-quicklook-symbol"><MonitorPlay :size="19" aria-hidden="true" /></div><b>{{ t('4K в медиатеке') }}</b><span>{{dashboard?.cached_movies?Math.round(100*metric('resolution','4K')/dashboard.cached_movies):0}}%</span></div><div class="dash-quicklook-track"><span :style="{width:(dashboard?.cached_movies?100*metric('resolution','4K')/dashboard.cached_movies:0)+'%'}"></span></div><button @click="dashboardToCatalog('resolution','4K')">{{ t('Открыть 4K в каталоге') }} <ArrowUpRight class="klm-icon" :size="14" /></button></div>

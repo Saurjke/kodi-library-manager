@@ -2,6 +2,14 @@
 
 All project changes, with the newest release first.
 
+## v1.9.1 — Safer access and reliable synchronization
+
+- By default, the KLM port is reachable only from the host. Set the NAS address in .env to enable access from a trusted network.
+- Movies, TV shows and collections are saved in one transaction. If a sync fails, the previous catalog and last successful sync time are preserved.
+- Overlapping sync requests are rejected. Error details stay in the log, and the interface shows a message in the selected language.
+- The API blocks writes from other sites. Nginx adds security headers and prevents API responses from being cached.
+- The readiness check reads local SQLite. Kodi connection status is reported separately so the saved catalog remains available when Kodi is offline.
+
 ## v1.9.0 — Russian and English interface
 
 - Added a RUS / ENG switch in the header. The browser remembers the selected language.

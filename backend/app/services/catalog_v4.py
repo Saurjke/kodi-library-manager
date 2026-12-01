@@ -79,7 +79,7 @@ def setup():
 def query_all(sql):
     with kodi_engine.connect() as c:return [dict(x) for x in c.execute(text(sql)).mappings()]
 
-def sync_extended():
+def read_extended_catalog():
     # Fetch first; no local data is changed if MariaDB fails.
     collections=query_all("""SELECT s.idSet id,s.strSet title,s.strOverview overview,
        (SELECT a.url FROM art a WHERE a.media_type='set' AND a.media_id=s.idSet AND a.type='poster' LIMIT 1) poster,
@@ -116,6 +116,11 @@ def sync_extended():
       (SELECT art.url FROM art WHERE art.media_type='actor' AND art.media_id=a.actor_id AND art.type IN ('thumb','poster') ORDER BY art.type='thumb' DESC LIMIT 1) photo
       FROM actor_link al JOIN actor a ON a.actor_id=al.actor_id
       WHERE al.media_type IN ('movie','tvshow') ORDER BY al.media_type,al.media_id,al.cast_order""")
+    return collections, shows, seasons, episodes, tracks, cast_rows
+
+
+def write_extended_catalog(connection, snapshot):
+    collections, shows, seasons, episodes, tracks, cast_rows = snapshot
     casts={}
     for actor in cast_rows:
         key=(actor['media_type'],actor['media_id'])
@@ -131,43 +136,42 @@ def sync_extended():
         if e.get('video_codec'):show_codecs.setdefault(e['show_id'],set()).add(e['video_codec'])
         if e.get('hdr'):show_hdr.setdefault(e['show_id'],set()).add(e['hdr'])
         if e['height']: heights[e['show_id']]=max(heights.get(e['show_id'],0),e['height'])
-    with sqlite_engine.begin() as c:
-        c.execute(text('DELETE FROM shows'));c.execute(text('DELETE FROM seasons_local'));c.execute(text('DELETE FROM episodes_local'))
-        c.execute(text('DELETE FROM collections_local'))
-        for (media_type,media_id),actors in casts.items():
-            if media_type=='movie':c.execute(text('UPDATE movies SET cast_json=:cast WHERE id=:id'),{'cast':json.dumps(actors,ensure_ascii=False),'id':media_id})
-        for s in collections:
-            c.execute(text('INSERT INTO collections_local(id,title,overview,poster,fanart) VALUES(:id,:title,:overview,:poster,:fanart)'),s)
-        # Keep manual ffprobe results for unchanged media IDs; Kodi tracks replace Kodi-only records.
-        c.execute(text("DELETE FROM audio_tracks WHERE source='kodi'"))
-        for s in shows:
-            c.execute(text('INSERT INTO shows(id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,audio_count,date_added,in_progress) VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,0,:date_added,:in_progress)'),{**s,'year':year(s['premiered']),'sc':sncount[s['id']],'ec':epcount[s['id']],'resolution':res(heights.get(s['id']))})
-            c.execute(text('UPDATE shows SET last_played=:played WHERE id=:id'),{'played':s.get('last_played'),'id':s['id']})
-            c.execute(text('UPDATE shows SET imdb_id=:imdb,tmdb_id=:tmdb WHERE id=:id'),{'imdb':s.get('imdb_id'),'tmdb':s.get('tmdb_id'),'id':s['id']})
-            c.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'id':s['id']})
-        for s in seasons:c.execute(text('INSERT INTO seasons_local VALUES (:id,:show_id,:number,:name,:plot,:poster)'),s)
-        for e in episodes:
-            c.execute(text('INSERT INTO episodes_local(id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,audio_count,resume_seconds,date_added) VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,:resolution,:audio_count,:resume_seconds,:date_added)'),{**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),'audio_count':counts[('episode',e['id'])]})
-            c.execute(text('UPDATE episodes_local SET last_played=:played WHERE id=:id'),{'played':e.get('last_played'),'id':e['id']})
-        # v1.0: Purge orphaned user metadata after a successful Kodi refresh.
-        # Kodi remains authoritative for media existence; preserve manual metadata
-        # for items that are still in the current movie/episode/show catalog.
-        c.execute(text("DELETE FROM dubbings WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=dubbings.media_id)"))
-        c.execute(text("DELETE FROM dubbings WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=dubbings.media_id)"))
-        c.execute(text("DELETE FROM audio_tracks WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=audio_tracks.media_id)"))
-        c.execute(text("DELETE FROM audio_tracks WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=audio_tracks.media_id)"))
-        c.execute(text("DELETE FROM scan_info WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=scan_info.media_id)"))
-        c.execute(text("DELETE FROM scan_info WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=scan_info.media_id)"))
-        c.execute(text("DELETE FROM season_dubbings WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbings.show_id) OR NOT EXISTS (SELECT 1 FROM seasons_local s WHERE s.show_id=season_dubbings.show_id AND s.number=season_dubbings.season_number)"))
-        c.execute(text("DELETE FROM season_dubbing_migrations WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbing_migrations.show_id)"))
-        for (media_type,media_id),n in counts.items():
-            table='movies' if media_type=='movie' else 'episodes_local'
-            c.execute(text(f'UPDATE {table} SET audio_count=:n WHERE id=:id'),{'n':n,'id':media_id})
-        indexes=Counter()
-        for t in tracks:
-            key=t['media_type'],t['media_id'];i=indexes[key];indexes[key]+=1
-            c.execute(text('INSERT OR REPLACE INTO audio_tracks(media_type,media_id,track_index,codec,channels,language,source,title) VALUES (:media_type,:media_id,:i,:codec,:channels,:language,\'kodi\',NULL)'),{**t,'i':i})
-        duplicates.index_table(c, 'shows')
+    connection.execute(text('DELETE FROM shows'));connection.execute(text('DELETE FROM seasons_local'));connection.execute(text('DELETE FROM episodes_local'))
+    connection.execute(text('DELETE FROM collections_local'))
+    for (media_type,media_id),actors in casts.items():
+        if media_type=='movie':connection.execute(text('UPDATE movies SET cast_json=:cast WHERE id=:id'),{'cast':json.dumps(actors,ensure_ascii=False),'id':media_id})
+    for s in collections:
+        connection.execute(text('INSERT INTO collections_local(id,title,overview,poster,fanart) VALUES(:id,:title,:overview,:poster,:fanart)'),s)
+    # Keep manual ffprobe results for unchanged media IDs; Kodi tracks replace Kodi-only records.
+    connection.execute(text("DELETE FROM audio_tracks WHERE source='kodi'"))
+    for s in shows:
+        connection.execute(text('INSERT INTO shows(id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,audio_count,date_added,in_progress) VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,0,:date_added,:in_progress)'),{**s,'year':year(s['premiered']),'sc':sncount[s['id']],'ec':epcount[s['id']],'resolution':res(heights.get(s['id']))})
+        connection.execute(text('UPDATE shows SET last_played=:played WHERE id=:id'),{'played':s.get('last_played'),'id':s['id']})
+        connection.execute(text('UPDATE shows SET imdb_id=:imdb,tmdb_id=:tmdb WHERE id=:id'),{'imdb':s.get('imdb_id'),'tmdb':s.get('tmdb_id'),'id':s['id']})
+        connection.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'id':s['id']})
+    for s in seasons:connection.execute(text('INSERT INTO seasons_local VALUES (:id,:show_id,:number,:name,:plot,:poster)'),s)
+    for e in episodes:
+        connection.execute(text('INSERT INTO episodes_local(id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,audio_count,resume_seconds,date_added) VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,:resolution,:audio_count,:resume_seconds,:date_added)'),{**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),'audio_count':counts[('episode',e['id'])]})
+        connection.execute(text('UPDATE episodes_local SET last_played=:played WHERE id=:id'),{'played':e.get('last_played'),'id':e['id']})
+    # v1.0: Purge orphaned user metadata after a successful Kodi refresh.
+    # Kodi remains authoritative for media existence; preserve manual metadata
+    # for items that are still in the current movie/episode/show catalog.
+    connection.execute(text("DELETE FROM dubbings WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=dubbings.media_id)"))
+    connection.execute(text("DELETE FROM dubbings WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=dubbings.media_id)"))
+    connection.execute(text("DELETE FROM audio_tracks WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=audio_tracks.media_id)"))
+    connection.execute(text("DELETE FROM audio_tracks WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=audio_tracks.media_id)"))
+    connection.execute(text("DELETE FROM scan_info WHERE media_type='movie' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=scan_info.media_id)"))
+    connection.execute(text("DELETE FROM scan_info WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=scan_info.media_id)"))
+    connection.execute(text("DELETE FROM season_dubbings WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbings.show_id) OR NOT EXISTS (SELECT 1 FROM seasons_local s WHERE s.show_id=season_dubbings.show_id AND s.number=season_dubbings.season_number)"))
+    connection.execute(text("DELETE FROM season_dubbing_migrations WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbing_migrations.show_id)"))
+    for (media_type,media_id),n in counts.items():
+        table='movies' if media_type=='movie' else 'episodes_local'
+        connection.execute(text(f'UPDATE {table} SET audio_count=:n WHERE id=:id'),{'n':n,'id':media_id})
+    indexes=Counter()
+    for t in tracks:
+        key=t['media_type'],t['media_id'];i=indexes[key];indexes[key]+=1
+        connection.execute(text('INSERT OR REPLACE INTO audio_tracks(media_type,media_id,track_index,codec,channels,language,source,title) VALUES (:media_type,:media_id,:i,:codec,:channels,:language,\'kodi\',NULL)'),{**t,'i':i})
+    duplicates.index_table(connection, 'shows')
     return {'shows':len(shows),'seasons':len(seasons),'episodes':len(episodes),'collections':len(collections),'audio_tracks':len(tracks)}
 
 def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='title',desc=False):
@@ -271,7 +275,7 @@ def collection_detail(id):
 
 
 def set_collection_expected_count(id:int, expected_count:int|None):
-    # Do not modify Kodi's source-of-truth; user metadata survives sync_extended().
+    # Do not modify Kodi's source-of-truth; user metadata survives catalog synchronization.
     with sqlite_engine.begin() as conn:
         exists=conn.execute(text('SELECT 1 FROM collections_local WHERE id=:id'),{'id':id}).first()
         if not exists:return None

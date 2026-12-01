@@ -1,10 +1,28 @@
+import logging
+from threading import Lock
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.api import schemas
+from app.db.sqlite import sqlite_engine
 from app.services.system_service import SystemService
+
 router=APIRouter(); system=SystemService()
+logger = logging.getLogger("uvicorn.error")
+sync_lock = Lock()
+
 @router.get('/health')
-def health(): return {'status':'ok'}
+def health():
+    try:
+        with sqlite_engine.connect() as connection:
+            connection.execute(text("SELECT id FROM sync_state LIMIT 1")).first()
+    except SQLAlchemyError:
+        logger.exception("Could not read the local SQLite catalog")
+        raise HTTPException(503, "catalog_unavailable") from None
+    return {"status": "ok"}
 @router.get('/system/status')
 def system_status(): return system.kodi_status()
 
@@ -51,8 +69,15 @@ def runtime_info():
 def sync_status(): return system.sync_status()
 @router.post('/sync')
 def sync():
-    try: return system.sync()
-    except Exception as e: raise HTTPException(status_code=500,detail=str(e))
+    if not sync_lock.acquire(blocking=False):
+        raise HTTPException(409, "sync_in_progress")
+    try:
+        return system.sync()
+    except Exception:
+        logger.exception("Kodi library synchronization failed")
+        raise HTTPException(500, "sync_failed") from None
+    finally:
+        sync_lock.release()
 @router.get('/catalog/available-codecs')
 def available_codecs():
     """Read codec chips from the actual synced SQLite snapshot, not a hardcoded shortlist."""

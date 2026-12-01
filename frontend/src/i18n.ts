@@ -12,6 +12,9 @@ const russianErrors: Readonly<Record<string, string>> = {
   'Collection not found': 'Коллекция не найдена',
   'Unsupported type': 'Неподдерживаемый тип',
   'Unsupported media type': 'Неподдерживаемый тип медиа',
+  'cross_origin_write': 'Запрос на изменение данных пришёл с другого сайта.',
+  'sync_in_progress': 'Медиатека уже синхронизируется.',
+  'sync_failed': 'Не удалось синхронизировать медиатеку. Повторите попытку.',
 };
 const englishSingular: Readonly<Record<string, string>> = {
   '{0} коллекций · минимум два фильма в каждой': '{0} collection · at least two movies',

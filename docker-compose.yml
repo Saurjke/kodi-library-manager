@@ -17,7 +17,9 @@ services:
     build: ./frontend
     container_name: klm-frontend
     ports:
-      - "8080:80"
+      - target: 80
+        published: "8080"
+        host_ip: "${KLM_BIND_IP:-127.0.0.1}"
     volumes:
       - ./frontend/public/badges:/usr/share/nginx/html/badges:ro
     depends_on:

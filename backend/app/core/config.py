@@ -15,11 +15,6 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8",
         case_sensitive=False, extra="ignore"
     )
-
-    @property
-    def cors_origins(self):
-        return ["http://localhost:8080", "http://127.0.0.1:8080"]
-
 @lru_cache
 def get_settings():
     return Settings()

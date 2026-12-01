@@ -201,7 +201,11 @@ def schedule_scan():
         _revision += 1
         if not _running:
             _running = True
-            Thread(target=_run_scans, name='duplicate-artwork', daemon=True).start()
+            try:
+                Thread(target=_run_scans, name='duplicate-artwork', daemon=True).start()
+            except RuntimeError:
+                _running = False
+                raise
 
 
 def scan_pending():

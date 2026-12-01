@@ -1,3 +1,5 @@
+import logging
+
 from app.services.analytics_helpers import rating_group_index
 from app.services.hdr_analytics import hdr_bucket
 from app.repositories.kodi_repository import KodiRepository
@@ -7,28 +9,35 @@ from app.services.catalog_filters import RESOLUTION_RANK, video_filter_clauses
 from sqlalchemy import text
 from datetime import datetime, timezone
 
+logger = logging.getLogger("uvicorn.error")
+
 class SystemService:
     def __init__(self): self.kodi = KodiRepository()
     def kodi_status(self):
         try:
             info=self.kodi.database_info()
             return {"connected":True, **info, "movie_count":self.kodi.movie_count(), "error":None}
-        except Exception as e:
-            return {"connected":False,"database":None,"mariadb_version":None,"movie_count":None,"error":str(e)}
+        except Exception:
+            logger.exception("Could not check the Kodi connection")
+            return {"connected":False,"database":None,"mariadb_version":None,"movie_count":None,"error":"kodi_unavailable"}
     def sync_status(self):
         with sqlite_engine.connect() as c:
             row=c.execute(text("SELECT source_db, source_count, synced_at FROM sync_state WHERE id=1")).mappings().first()
             count=c.execute(text("SELECT COUNT(*) FROM movies")).scalar_one()
         return {"synced":bool(row),"local_count":count,"last_sync":row['synced_at'] if row else None,"source_db":row['source_db'] if row else None}
     def sync(self):
-        info=self.kodi.database_info(); rows=self.kodi.fetch_movies(); now=datetime.now(timezone.utc).isoformat()
+        from app.services.catalog_v4 import read_extended_catalog, write_extended_catalog
+
+        info=self.kodi.database_info(); rows=self.kodi.fetch_movies()
         # Explicit tags / video editions enrich the local snapshot. An optional
         # metadata query must never block the primary movie synchronization.
         try:
             open_matte_ids=self.kodi.fetch_open_matte_movie_ids()
         except Exception:
             open_matte_ids=set()
+        extended_catalog = read_extended_catalog()
         with sqlite_engine.begin() as c:
+            now = datetime.now(timezone.utc).isoformat()
             c.execute(text("DELETE FROM movies"))
             for r in rows:
                 h=(r.get('video_height') or 0); resolution=('4K' if h>=2160 else ('1080p' if h>=1080 else (f'{h}p' if h else None)))
@@ -39,11 +48,13 @@ class SystemService:
                 c.execute(text('UPDATE movies SET last_played=:played WHERE id=:id'),{'played':r.get('last_played'),'id':r['idMovie']})
                 c.execute(text('UPDATE movies SET hdr_detail=:detail,age_rating=:age WHERE id=:id'),{'detail':r.get('hdr_detail'),'age':r.get('age_rating'),'id':r['idMovie']})
                 c.execute(text('UPDATE movies SET open_matte=:flag WHERE id=:id'),{'flag':int(r['idMovie'] in open_matte_ids),'id':r['idMovie']})
-            c.execute(text("INSERT OR REPLACE INTO sync_state(id,source_db,source_count,synced_at) VALUES(1,:db,:n,:t)"),{"db":info['database'],"n":len(rows),"t":now})
             duplicates.index_table(c, 'movies')
-        from app.services.catalog_v4 import sync_extended
-        extra=sync_extended()
-        duplicates.schedule_scan()
+            extra = write_extended_catalog(c, extended_catalog)
+            c.execute(text("INSERT OR REPLACE INTO sync_state(id,source_db,source_count,synced_at) VALUES(1,:db,:n,:t)"),{"db":info['database'],"n":len(rows),"t":now})
+        try:
+            duplicates.schedule_scan()
+        except RuntimeError:
+            logger.exception("Could not start the poster scan after synchronization")
         return {"extended":extra,"success":True,"synced_count":len(rows),"database":info['database'],"synced_at":now}
     def list_movies(self,q=None,page=1,per_page=50,sort='title',filters=None,collection_id=None,year='',genre='',desc=False):
         allowed={'title':'title','year':'year','rating':'rating'}
@@ -110,8 +121,9 @@ class SystemService:
         live_error = None
         try:
             live = self.kodi.library_counts()
-        except Exception as exc:
-            live_error = str(exc)
+        except Exception:
+            logger.exception("Could not load live Kodi library counts")
+            live_error = "kodi_unavailable"
         with sqlite_engine.connect() as c:
             rows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,resolution,video_codec,hdr,hdr_detail,rating,play_count,date_added,set_id FROM movies")).mappings()]
             state = c.execute(text("SELECT source_db,synced_at FROM sync_state WHERE id=1")).mappings().first()
