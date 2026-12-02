@@ -1,4 +1,8 @@
 {
+  "Папки Kodi без ручной настройки": "Kodi folders without manual setup",
+  "Проверка озвучек автоматически показывает NFS-папки из синхронизированного каталога Kodi.": "Audio scanning automatically lists NFS folders from the synced Kodi library.",
+  "Дополнительные папки на известном NAS можно добавить на портале. Для прямого NFS-доступа сопоставления в .env не нужны.": "Add other folders on a known NAS from the portal. Direct NFS access needs no .env path mappings.",
+  "KLM читает медиаданные по NFS только для проверки метаданных и повторно использует кэш неизменившихся файлов.": "KLM reads media over NFS for metadata scans and reuses cached results for unchanged files.",
   "Проверка озвучек по файлам": "Audio track scanning",
   "На главной появилась «Проверка озвучек» для фильмов и сериалов. Проверку можно остановить и продолжить.": "Added Audio track scan to Home for movies and shows, with stop and resume.",
   "Повторная проверка пропускает неизменившиеся файлы и показывает, сколько результатов взято из кэша.": "Repeat scans skip unchanged files and show how many results came from the cache.",

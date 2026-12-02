@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import create_engine, event, text
 
 from app.db import sqlite
-from app.services import audio_scan, catalog_v4
+from app.services import audio_probe, audio_scan, catalog_v4
+from app.services.audio_nfs import RemoteFile
 from app.services.audio_probe import ProbeError, input_for, sources, track_name
 
 
@@ -171,3 +172,41 @@ def test_targeted_retry_preserves_previous_report(library, monkeypatch):
     assert report["partial"] and report["items"][0]["total"] == 2
     assert {job["id"] for job in audio_scan.recent_jobs()} == {first["id"], retry["id"]}
     assert audio_scan.report(first["id"], 1)["changed"] == 2
+
+
+def test_discovers_kodi_nfs_roots_without_configuration_and_keeps_cache(library, monkeypatch):
+    engine, _, _ = library
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE movies SET file_path='nfs://192.168.1.10/volume1/HDD%201/Movies/movie.mkv'"))
+        connection.execute(text("""UPDATE episodes_local SET file_path='nfs://192.168.1.10/volume1/HDD 1/Shows/' ||
+            CASE id WHEN 21 THEN 'one.mkv' ELSE 'two.mkv' END"""))
+    automatic, = audio_scan.folders()
+    assert automatic["path"] == "nfs://192.168.1.10/volume1/HDD 1/"
+    assert (automatic["origin"], automatic["movies"], automatic["episodes"]) == ("kodi", 1, 2)
+
+    custom = audio_scan.add_folder("nfs://192.168.1.10/volume1/HDD 1/Shows/", "Only shows")
+    assert any(item["id"] == custom and item["origin"] == "manual" for item in audio_scan.folders())
+    with pytest.raises(ProbeError, match="unknown_nfs_host"):
+        audio_scan.add_folder("nfs://192.168.1.11/other/")
+    with pytest.raises(ProbeError, match="invalid_nfs_folder"):
+        audio_scan.add_folder("nfs://192.168.1.10/volume1/%2e%2e/")
+
+    calls = []
+
+    def locate(host, path, folder):
+        return RemoteFile(host, path, folder, 3, (len(path),), 512)
+
+    def probe(media, stop):
+        calls.append(media.remote.path)
+        return [track("Studio")]
+
+    monkeypatch.setattr(audio_probe, "locate", locate)
+    monkeypatch.setattr(audio_scan, "probe", probe)
+    monkeypatch.setenv("KLM_AUDIO_SOURCES", '[{"name":"Old mount","kodi":"nfs://192.168.1.10/volume1/","folder":"absent"}]')
+    scan = run_scan(automatic["id"])
+    assert scan["total"] == len(calls) == 3
+    assert run_scan(automatic["id"])["cached"] == len(calls) == 3
+    assert audio_scan.remove_folder(custom)
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    assert audio_scan.folders() == [automatic]

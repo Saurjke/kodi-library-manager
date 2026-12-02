@@ -2,6 +2,12 @@
 
 All project changes, with the newest release first.
 
+## v1.10.1 — Kodi folders without manual setup
+
+- Audio scanning automatically lists NFS folders from the synced Kodi library.
+- Add other folders on a known NAS from the portal. Direct NFS access needs no .env path mappings.
+- KLM reads media over NFS for metadata scans and reuses cached results for unchanged files.
+
 ## v1.10.0 — Audio track scanning
 
 - Added Audio track scan to Home for movies and shows, with stop and resume.

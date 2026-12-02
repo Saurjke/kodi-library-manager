@@ -1,4 +1,4 @@
 [project]
 name = "kodi-library-manager-backend"
-version = "1.10.0"
+version = "1.10.1"
 requires-python = ">=3.13"

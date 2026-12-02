@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +11,8 @@ from threading import Event, Lock, Thread
 from sqlalchemy import text
 
 from app.db.sqlite import sqlite_engine
-from app.services.audio_probe import ProbeError, clean_path, display_path, input_for, name_key, probe, signature, source_for, sources
+from app.services.audio_nfs import lan_path
+from app.services.audio_probe import ProbeError, Source, clean_path, display_path, input_for, name_key, probe, signature, source_for, source_id, sources
 
 
 log = logging.getLogger("uvicorn.error")
@@ -24,6 +26,8 @@ ACTIVE = {"scanning", "stopping", "applying"}
 
 
 def setup(connection):
+    connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_user_folders (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE)""")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_jobs (
         id TEXT PRIMARY KEY, status TEXT NOT NULL, folders TEXT NOT NULL, kind TEXT NOT NULL,
         total INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -72,15 +76,73 @@ def group(row):
     return row["kind"], row["owner"], row["season"]
 
 
+def kodi_folders(rows):
+    result = {}
+    for row in rows:
+        parsed = lan_path(clean_path(row["path"]))
+        if not parsed:
+            continue
+        host, path = parsed
+        parts = path.strip("/").split("/")
+        if len(parts) < 2:
+            continue
+        depth = 2 if len(parts) > 2 and re.fullmatch(r"volume\d+", parts[0], re.IGNORECASE) else 1
+        prefix = f"nfs://{host}/" + "/".join(parts[:depth]) + "/"
+        key = source_id(prefix)
+        if key not in result:
+            result[key] = Source(key, parts[depth - 1], prefix, None, "kodi")
+    return result
+
+
+def scan_sources(connection, rows):
+    combined = kodi_folders(rows)
+    for item in connection.execute(text("SELECT * FROM audio_user_folders")).mappings():
+        combined[item["id"]] = Source(item["id"], item["title"], item["prefix"], None, "manual")
+    for item in sources():
+        if item.available or item.id not in combined:
+            combined[item.id] = item
+    return sorted(combined.values(), key=lambda item: (not item.available, item.directory is None, -len(item.prefix)))
+
+
 def folders():
-    configured = sources()
     with sqlite_engine.connect() as connection:
         rows = catalog(connection)
+        configured = scan_sources(connection, rows)
+    paths = [(row["kind"], clean_path(row["path"])) for row in rows]
     return [{"id": item.id, "title": item.title, "path": display_path(item.prefix),
-             "available": item.directory.is_dir(),
-             "movies": sum(row["kind"] == "movies" and clean_path(row["path"]).startswith(item.prefix) for row in rows),
-             "episodes": sum(row["kind"] == "series" and clean_path(row["path"]).startswith(item.prefix) for row in rows)}
+             "available": item.available, "origin": item.origin,
+             "movies": sum(kind == "movies" and path.startswith(item.prefix) for kind, path in paths),
+             "episodes": sum(kind == "series" and path.startswith(item.prefix) for kind, path in paths)}
             for item in configured]
+
+
+def add_folder(address, title=None):
+    parsed = lan_path(clean_path(address.strip()))
+    if not parsed:
+        raise ProbeError("invalid_nfs_folder")
+    host, path = parsed
+    prefix = f"nfs://{host}{path}/"
+    key = source_id(prefix)
+    with sqlite_engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        known = kodi_folders(catalog(connection))
+        if not any(item.prefix.startswith(f"nfs://{host}/") for item in known.values()):
+            raise ProbeError("unknown_nfs_host")
+        if key not in known:
+            count = connection.execute(text("SELECT COUNT(*) FROM audio_user_folders")).scalar_one()
+            exists = connection.execute(text("SELECT 1 FROM audio_user_folders WHERE id=:id"), {"id": key}).first()
+            if count >= 100 and not exists:
+                raise ProbeError("folder_limit")
+            connection.execute(text("""INSERT INTO audio_user_folders(id,title,prefix) VALUES(:id,:title,:prefix)
+                ON CONFLICT(id) DO UPDATE SET title=excluded.title"""),
+                               {"id": key, "title": (title or "").strip() or path.rsplit("/", 1)[-1], "prefix": prefix})
+    return key
+
+
+def remove_folder(folder_id):
+    with sqlite_engine.begin() as connection:
+        result = connection.execute(text("DELETE FROM audio_user_folders WHERE id=:id"), {"id": folder_id})
+        return bool(result.rowcount)
 
 
 def read_job(connection, job_id=None):
@@ -126,14 +188,15 @@ def start(folder_ids, kind, force=False, file_id=None):
         previous = job()
         if previous and previous["status"] in ACTIVE:
             return previous
-        configured = sources()
+        with sqlite_engine.connect() as connection:
+            all_rows = catalog(connection)
+            configured = scan_sources(connection, all_rows)
         prefixes = [source.prefix for source in configured if source.id in folder_ids]
         if len(prefixes) != len(set(folder_ids)) or not prefixes:
             raise ProbeError("choose_folders")
-        if any(not source.directory.is_dir() for source in configured if source.id in folder_ids):
+        if any(not source.available for source in configured if source.id in folder_ids):
             raise ProbeError("choose_folders")
-        with sqlite_engine.connect() as connection:
-            rows = [row for row in catalog(connection) if kind == "all" or row["kind"] == kind]
+        rows = [row for row in all_rows if kind == "all" or row["kind"] == kind]
         selected = [row for row in rows if any(clean_path(row["path"]).startswith(prefix) for prefix in prefixes)]
         selected_groups = {group(row) for row in selected}
         selected.extend(row for row in rows if not row["path"] and group(row) in selected_groups)
@@ -177,7 +240,7 @@ def inspect(raw_path, configured, cache, force, event):
             raise ProbeError("no_path")
         media = input_for(raw_path, source)
         stamp = stamp_for(media)
-        key = str(media.path)
+        key = media.cache_key
         prior = cache.get(key)
         reused = not force and prior is not None and prior["stamp"] == stamp
         tracks = json.loads(prior["tracks"]) if reused else probe(media, event)
@@ -344,8 +407,8 @@ def apply(job_id, skip_warnings, revision):
 
 def save(job_id, previous_status, skip_warnings, revision):
     try:
-        configured = sources()
         with sqlite_engine.connect() as connection:
+            configured = scan_sources(connection, catalog(connection))
             found = evidence(connection, job_id)
             preview = differences(connection, found)
         preview_rows = [row for row in preview if row["changes"] or not row["reliable"]]

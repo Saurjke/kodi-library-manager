@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Headphones, ScanLine, Square, X} from '@lucide/vue';
+import {Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Headphones, Plus, ScanLine, Square, Trash2, X} from '@lucide/vue';
 import {locale, t} from './i18n';
 
 type Kind = 'series' | 'movies' | 'all';
-type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number};
+type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number; origin:'kodi'|'manual'|'mounted'};
 type State = 'scanning' | 'stopping' | 'ready' | 'stopped' | 'applying' | 'applied' | 'failed';
 type Job = {
  id:string; status:State; kind:Kind; folders:string[]; total:number; processed:number;
@@ -34,6 +34,11 @@ const error = ref('');
 const busy = ref(false);
 const loading = ref(true);
 const skipWarnings = ref(false);
+const folderForm = ref(false);
+const folderAddress = ref('');
+const folderTitle = ref('');
+const changingFolders = ref(false);
+const addressInput = ref<HTMLInputElement|null>(null);
 const force = ref(false);
 const page = ref(1);
 const issuePage = ref(1);
@@ -68,6 +73,10 @@ const issueNames: Record<string,string> = {
  no_path:'В Kodi нет пути к файлу', unsupported:'Формат или путь не поддерживается',
  playlist_required:'Нужен конкретный плейлист BDMV', playlist_unreadable:'Не удалось прочитать плейлист BDMV',
  probe_unavailable:'На сервере недоступен ffprobe',
+ nfs_unavailable:'В сборке бэкенда недоступен клиент NFS.',
+ nfs_access:'NAS не разрешает чтение этой папки по NFS или недоступен.',
+ nfs_disc:'Для плейлиста Blu-ray нужно подключить папку диска к контейнеру.',
+ nfs_read_limit:'Для чтения метаданных этого файла понадобится локальное подключение.',
 };
 
 function folderCount(folder: FolderItem) {
@@ -79,9 +88,9 @@ function fileLabel(count:number) {
  return t(plural==='one' ? '{0} файл' : plural==='few' ? '{0} файла' : '{0} файлов', count);
 }
 
-async function request<T>(path:string, body?:object):Promise<T> {
- const response = await fetch('/api/audio-scan' + path, body && {
-  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+async function request<T>(path:string, body?:object, method=body ? 'POST' : 'GET'):Promise<T> {
+ const response = await fetch('/api/audio-scan' + path, {
+  method, ...(body ? {headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}),
  });
  if (!response.ok) {
   const result = await response.json().catch(() => null);
@@ -100,6 +109,9 @@ const errorNames: Record<string,string> = {
  not_ready:'Дождитесь окончания текущей операции.',
  stale_report:'После проверки файлы или озвучки изменились. Проверьте изменения ещё раз.',
  confirm_partial:'Подтвердите применение результатов неполной проверки.',
+ invalid_nfs_folder:'Введите адрес NFS-папки с локальным IP NAS и путём до папки.',
+ unknown_nfs_host:'Сначала синхронизируйте каталог Kodi с файлами с этого NAS.',
+ folder_limit:'Можно добавить до 100 папок.',
 };
 
 function message(cause:unknown) {
@@ -161,6 +173,37 @@ async function loadFolders() {
   if (!job.value && !folderIds.value.length) folderIds.value = folders.value.filter(folder => folder.available).map(folder => folder.id);
  } catch (cause) { message(cause); }
  finally { loading.value = false; }
+}
+
+function showFolderForm() {
+ folderForm.value = !folderForm.value;
+ if (folderForm.value) void nextTick(() => addressInput.value?.focus());
+}
+
+async function saveFolder() {
+ if (changingFolders.value || active.value || !folderAddress.value.trim()) return;
+ changingFolders.value = true;
+ error.value = '';
+ try {
+  const result = await request<{id:string}>('/folders', {address:folderAddress.value.trim(), title:folderTitle.value.trim() || null});
+  await loadFolders();
+  if (!folderIds.value.includes(result.id)) folderIds.value.push(result.id);
+  folderAddress.value = folderTitle.value = '';
+  folderForm.value = false;
+ } catch (cause) { message(cause); }
+ finally { changingFolders.value = false; }
+}
+
+async function removeFolder(folder:FolderItem) {
+ if (changingFolders.value || active.value) return;
+ changingFolders.value = true;
+ error.value = '';
+ try {
+  await request('/folders/'+folder.id, undefined, 'DELETE');
+  folderIds.value = folderIds.value.filter(id => id !== folder.id);
+  await loadFolders();
+ } catch (cause) { message(cause); }
+ finally { changingFolders.value = false; }
 }
 
 async function loadRecent() {
@@ -262,25 +305,44 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     </div>
    </div>
    <p v-if="loading" role="status">{{t('Загружаем папки…')}}</p>
-   <p v-else-if="!folders.length">{{t('Подключите медиапапки на NAS по инструкции в README.')}}
-    <a href="https://github.com/Saurjke/kodi-library-manager#проверка-озвучек" target="_blank" rel="noopener noreferrer">README ↗</a>
-   </p>
+   <p v-else-if="!folders.length">{{t('Пока нет NFS-папок из Kodi. Синхронизируйте медиатеку, чтобы их увидеть.')}}</p>
    <div v-else class="scan-folders">
-    <label v-for="folder in folders" :key="folder.id" class="scan-folder">
+    <div v-for="folder in folders" :key="folder.id" class="scan-folder-shell">
+     <label class="scan-folder">
      <input v-model="folderIds" type="checkbox" :value="folder.id" :disabled="!folder.available || active">
      <Folder :size="18" aria-hidden="true"/>
      <span><strong>{{folder.title}}</strong><small>{{folder.path}}</small></span>
-     <small>{{folder.available ? fileLabel(folderCount(folder)) : t('Папка недоступна')}}</small>
-    </label>
+     <small>{{folder.available ? fileLabel(folderCount(folder)) : t('Папка недоступна')}}<br>
+      {{t(folder.origin==='kodi'?'Из Kodi':folder.origin==='manual'?'Добавлена вручную':'Подключена на NAS')}}</small>
+     </label>
+     <button v-if="folder.origin==='manual'" class="release-secondary" type="button" :disabled="active||changingFolders"
+       :aria-label="t('Убрать папку {0}',folder.title)" @click="removeFolder(folder)"><Trash2 :size="17" aria-hidden="true"/></button>
+    </div>
    </div>
-   <div v-if="folders.length" class="scan-actions">
-    <button class="primary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="start()">
+   <div class="scan-actions">
+    <button v-if="folders.length" class="primary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="start()">
      <ScanLine :size="17" aria-hidden="true"/> {{job?.status==='stopped' ? t('Продолжить проверку') : t('Проверить изменения')}}
     </button>
-    <button class="release-secondary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="force=!force">
+    <button v-if="folders.length" class="release-secondary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="force=!force">
      {{t('Перепроверить файлы')}}
     </button>
+    <button class="release-secondary" type="button" :aria-expanded="folderForm" :disabled="active||changingFolders" @click="showFolderForm">
+     <Plus :size="17" aria-hidden="true"/> {{t('Добавить папку')}}
+    </button>
    </div>
+   <form v-if="folderForm" class="scan-folder-form" @submit.prevent="saveFolder">
+    <label>{{t('Адрес NFS-папки')}}
+     <input ref="addressInput" v-model="folderAddress" class="dubbing-add-input" autocomplete="off"
+       inputmode="url" spellcheck="false" maxlength="2048" placeholder="nfs://192.168.1.10/volume1/Video/">
+    </label>
+    <label>{{t('Название папки (необязательно)')}}
+     <input v-model="folderTitle" class="dubbing-add-input" autocomplete="off" maxlength="100">
+    </label>
+    <div class="scan-form-actions">
+     <button class="primary" type="submit" :disabled="active||changingFolders||!folderAddress.trim()">{{t('Добавить')}}</button>
+     <button class="release-secondary" type="button" @click="folderForm=false">{{t('Отмена')}}</button>
+    </div>
+   </form>
    <div v-if="force" class="scan-confirm">
     <p>{{t('Все файлы выбранных папок будут прочитаны заново.')}}</p>
     <button class="primary" type="button" @click="start(true)">{{t('Начать перепроверку')}}</button>
@@ -398,6 +460,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-segment { height: auto; border-radius: .75rem; }
 .scan-segment button { width: auto; padding-inline: .75rem; }
 .scan-folders { display: grid; gap: .5rem; }
+.scan-folder-shell { display: flex; align-items: stretch; gap: .45rem; }
+.scan-folder-shell > button { display: grid; place-items: center; align-self: center; }
+.scan-folder { flex: 1; min-width: 0; }
+.scan-folder-form { display: grid; gap: .65rem; grid-template-columns: minmax(0,2fr) minmax(0,1fr); align-items: end; }
+.scan-folder-form label { display: grid; gap: .35rem; min-width: 0; }
+.scan-folder-form input { width: 100%; }
+.scan-form-actions { display: flex; flex-wrap: wrap; gap: .5rem; grid-column: 1/-1; }
 .scan-folder { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; gap: .75rem; align-items: center; border: 1px solid var(--surface-border); border-radius: .65rem; padding: .65rem .8rem; }
 .scan-folder strong, .scan-folder small { display: block; overflow-wrap: anywhere; }
 .scan-folder input, .scan-apply input { accent-color: var(--focus-outline); }
@@ -436,6 +505,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-dialog::backdrop { background: var(--palette-surface-135); backdrop-filter: blur(var(--overlay-blur)); }
 :global([data-theme="light"]) .scan-dialog::backdrop { background: var(--palette-surface-264); }
 @media (max-width: 550px) {
+ .scan-folder-form { grid-template-columns: minmax(0,1fr); }
  .scan-folder { grid-template-columns: auto auto minmax(0,1fr); }
  .scan-folder > small { grid-column: 3; }
  .scan-segment { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); max-width: 100%; }

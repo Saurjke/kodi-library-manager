@@ -22,6 +22,11 @@ class ApplyInput(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class FolderInput(BaseModel):
+    address: str = Field(min_length=1, max_length=2048)
+    title: str | None = Field(default=None, max_length=100)
+
+
 def job_response(value):
     if value is None:
         raise HTTPException(404, "scan_not_found")
@@ -36,6 +41,21 @@ def folders():
         return {"items": audio_scan.folders()}
     except ProbeError as error:
         raise HTTPException(422, error.code) from None
+
+
+@router.post("/folders")
+def add_folder(payload: FolderInput):
+    try:
+        return {"id": audio_scan.add_folder(payload.address, payload.title)}
+    except ProbeError as error:
+        raise HTTPException(422, error.code) from None
+
+
+@router.delete("/folders/{folder_id}")
+def remove_folder(folder_id: str):
+    if not audio_scan.remove_folder(folder_id):
+        raise HTTPException(404, "scan_not_found")
+    return {"ok": True}
 
 
 @router.get("/latest")

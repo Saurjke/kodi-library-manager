@@ -9,9 +9,12 @@ import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from urllib.parse import unquote
+
+from app.services.audio_nfs import NfsError, RemoteFile, lan_path, locate, under
 
 
 class ProbeError(Exception):
@@ -24,7 +27,19 @@ class Source:
     id: str
     title: str
     prefix: str
-    directory: Path
+    directory: Path | None
+    origin: str = "mounted"
+
+    @property
+    def available(self):
+        try:
+            return self.directory is None or self.directory.is_dir()
+        except OSError:
+            return False
+
+
+def source_id(prefix: str) -> str:
+    return hashlib.sha256(prefix.encode()).hexdigest()[:20]
 
 
 def sources() -> list[Source]:
@@ -40,7 +55,7 @@ def sources() -> list[Source]:
             directory = (base / item["folder"]).resolve()
             if not title or prefix == "/" or not directory.is_relative_to(base):
                 raise ValueError
-            key = hashlib.sha256(prefix.encode()).hexdigest()[:20]
+            key = source_id(prefix)
             items.append(Source(key, title, prefix, directory))
         if len({item.id for item in items}) != len(items):
             raise ValueError
@@ -81,6 +96,11 @@ class Input:
     path: Path
     fingerprint: str
     disc: Path | None = None
+    remote: RemoteFile | None = None
+
+    @property
+    def cache_key(self):
+        return f"nfs://{self.remote.host}{self.remote.path}" if self.remote else str(self.path)
 
 
 MEDIA_EXTENSIONS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".m2ts", ".mts", ".ts",
@@ -101,6 +121,21 @@ def input_for(raw_path: str, source: Source) -> Input:
         raise ProbeError("playlist_required")
     if not relative or any(part in {"", ".", ".."} for part in relative.split("/")):
         raise ProbeError("unsupported")
+    if source.directory is None:
+        raw = lan_path(clean_path(raw_path))
+        folder = lan_path(source.prefix)
+        if not raw or not folder or raw[0] != folder[0] or not under(raw[1], folder[1]):
+            raise ProbeError("unsupported")
+        path = Path(raw[1])
+        if path.suffix.casefold() in {".mpls", ".bdmv", ".iso"} or raw_path.startswith("bluray://"):
+            raise ProbeError("nfs_disc")
+        if path.suffix.lower() not in MEDIA_EXTENSIONS:
+            raise ProbeError("unsupported")
+        try:
+            remote = locate(*raw, folder[1])
+        except NfsError as error:
+            raise ProbeError(error.code) from error
+        return Input(path, signature([*raw, *remote.stamp]), remote=remote)
     try:
         path = (source.directory / relative).resolve(strict=True)
         if not path.is_relative_to(source.directory):
@@ -150,15 +185,24 @@ def track_name(value) -> str | None:
 
 
 def probe(media: Input, stop: Event) -> list[dict]:
-    command = ["ffprobe", "-v", "error", "-protocol_whitelist", "file,bluray" if media.disc else "file",
+    protocols = "http,tcp" if media.remote else "file,bluray" if media.disc else "file"
+    command = ["ffprobe", "-v", "error", "-protocol_whitelist", protocols,
                "-format_whitelist", FORMAT_WHITELIST, "-select_streams", "a", "-show_entries",
                "stream=index,codec_name,channels:stream_tags=title,language,handler_name", "-of", "json"]
     if media.disc:
-        command.extend(["-playlist", str(int(media.path.stem)), "-i", f"bluray:{media.disc}"])
-    else:
-        command.extend(["-i", str(media.path)])
+        command.extend(["-playlist", str(int(media.path.stem))])
+    target = media.remote.probe_url(stop) if media.remote else nullcontext(f"bluray:{media.disc}" if media.disc else str(media.path))
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        with target as url:
+            return read_tracks([*command, "-i", url], stop, bool(media.disc))
+    except NfsError as error:
+        raise ProbeError(error.code) from error
+
+
+def read_tracks(command, stop, disc):
+    try:
+        env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
     except FileNotFoundError as error:
         raise ProbeError("probe_unavailable") from error
     except OSError as error:
@@ -176,7 +220,7 @@ def probe(media: Input, stop: Event) -> list[dict]:
             except subprocess.TimeoutExpired:
                 continue
         if process.returncode or errors:
-            raise ProbeError("playlist_unreadable" if media.disc else "unreadable")
+            raise ProbeError("playlist_unreadable" if disc else "unreadable")
         return [
             {"index": row["index"], "name": track_name(row.get("tags", {}).get("title"))
              or track_name(row.get("tags", {}).get("handler_name")),
