@@ -1,0 +1,173 @@
+from threading import Event
+from time import monotonic, sleep
+
+import pytest
+from sqlalchemy import create_engine, event, text
+
+from app.db import sqlite
+from app.services import audio_scan, catalog_v4
+from app.services.audio_probe import ProbeError, input_for, sources, track_name
+
+
+def track(name):
+    return {"index": 0, "name": name, "language": "rus", "codec": "aac", "channels": 2}
+
+
+def wait_job(job_id, status):
+    until = monotonic() + 6
+    while monotonic() < until:
+        value = audio_scan.job(job_id)
+        if value["status"] == status:
+            return value
+        if value["status"] == "failed":
+            raise AssertionError(value)
+        sleep(0.01)
+    raise AssertionError(audio_scan.job(job_id))
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'fixture.sqlite'}")
+    event.listen(engine, "connect", sqlite._register_unicode_search)
+    for service in (sqlite, catalog_v4, audio_scan):
+        monkeypatch.setattr(service, "sqlite_engine", engine)
+    monkeypatch.setenv("KLM_AUDIO_MOUNT", str(tmp_path))
+    monkeypatch.setenv("KLM_AUDIO_SOURCES", '[{"name":"NAS","kodi":"nfs://fixture/media","folder":"media"}]')
+    folder = tmp_path / "media"
+    folder.mkdir()
+    for filename in ("movie.mkv", "one.mkv", "two.mkv"):
+        (folder / filename).write_text(filename)
+    sqlite.init_local_db()
+    with engine.begin() as connection:
+        for statement in (
+            "INSERT INTO movies(id,title,file_path) VALUES (10,'Movie','nfs://fixture/media/movie.mkv')",
+            "INSERT INTO shows (id,title) VALUES (20,'Series')",
+            "INSERT INTO episodes_local(id,show_id,season_number,number,file_path) VALUES"
+            " (21,20,1,1,'nfs://fixture/media/one.mkv'),(22,20,1,2,'nfs://fixture/media/two.mkv')",
+            "INSERT INTO dubbings(media_type,media_id,name) VALUES ('movie',10,'Manual movie')",
+            "INSERT INTO season_dubbings(show_id,season_number,name,dubbing_type) VALUES (20,1,'Manual series','Дубляж')",
+        ):
+            connection.execute(text(statement))
+    yield engine, folder, sources()[0].id
+    engine.dispose()
+
+
+def run_scan(folder_id, kind="all", force=False):
+    started = audio_scan.start([folder_id], kind, force)
+    return wait_job(started["id"], "ready")
+
+
+def apply_scan(value, skip=False):
+    report = audio_scan.report(value["id"], 1)
+    audio_scan.apply(value["id"], skip, report["revision"])
+    return wait_job(value["id"], "applied")
+
+
+def test_audio_scan_uses_cache_and_only_rechecks_changed_file(library, monkeypatch):
+    _, folder, source_id = library
+    calls = []
+
+    def fake_probe(item, stop):
+        calls.append(item.path.name)
+        labels = {"one.mkv": "Series one", "two.mkv": "Series two"}
+        return [track(labels.get(item.path.name, item.path.read_text()))]
+
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    first = run_scan(source_id)
+    assert first["processed"] == first["probed"] == 3
+    report = audio_scan.report(first["id"], 1)
+    season = next(row for row in report["items"] if row["kind"] == "series")
+    assert season["before"] == ["Manual series"]
+    assert set(season["added"]) == {"Series one", "Series two"}
+    assert {item["files"] for item in season["coverage"]} == {1}
+    applied = apply_scan(first)
+    assert (applied["summary"]["movies"], applied["summary"]["shows"], applied["summary"]["added"]) == (1, 1, 3)
+    assert audio_scan.apply(first["id"], False, report["revision"])["status"] == "applied"
+    assert {row["name"] for row in catalog_v4.season_dubbings_for_show(20)} == {"Manual series", "Series one", "Series two"}
+
+    calls.clear()
+    cached = run_scan(source_id)
+    assert cached["cached"] == 3 and not calls
+    assert audio_scan.report(cached["id"], 1)["changed"] == 0
+    (folder / "movie.mkv").write_text("Replacement Studio")
+    changed = run_scan(source_id)
+    assert changed["cached"] == 2 and calls == ["movie.mkv"]
+    difference = audio_scan.report(changed["id"], 1)["items"][0]
+    assert difference["removed"] == ["movie.mkv"] and difference["added"] == ["Replacement Studio"]
+    apply_scan(changed)
+    assert {row["name"]: row["source"] for row in catalog_v4.dubbings_for("movie", 10)} == {
+        "Manual movie": "manual", "Replacement Studio": "file",
+    }
+
+
+def test_incomplete_season_adds_names_without_erasing_previous_results(library, monkeypatch):
+    _, folder, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track(media.path.stem)])
+    apply_scan(run_scan(source_id, "series"))
+    (folder / "two.mkv").unlink()
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Added dub"), track(None)])
+    scan = run_scan(source_id, "series", force=True)
+    assert scan["warnings"] == 2
+    report = audio_scan.report(scan["id"], 1)
+    assert not report["items"][0]["reliable"] and not report["items"][0]["removed"]
+    assert {row["code"] for row in audio_scan.report(scan["id"], 1, True)["items"]} == {"missing", "unnamed"}
+    with pytest.raises(ProbeError) as error:
+        audio_scan.apply(scan["id"], False, report["revision"])
+    assert error.value.code == "confirm_partial"
+    apply_scan(scan, True)
+    assert {row["name"] for row in catalog_v4.season_dubbings_for_show(20)} == {"Manual series", "one", "two", "Added dub"}
+    catalog_v4.save_season_dubbings(20, 1, [{"name":"ADDED DUB","dubbing_type":"Дубляж"}])
+    matching = [row for row in catalog_v4.season_dubbings_for_show(20) if row["name"].casefold() == "added dub"]
+    assert len(matching) == 1 and matching[0]["source"] == "manual"
+
+
+def test_changed_file_invalidates_report_before_apply(library, monkeypatch):
+    _, folder, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
+    scan = run_scan(source_id, "movies")
+    revision = audio_scan.report(scan["id"], 1)["revision"]
+    (folder / "movie.mkv").write_text("changed since review")
+    audio_scan.apply(scan["id"], False, revision)
+    assert wait_job(scan["id"], "ready")["error"] == "stale_report"
+    assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie"]
+
+
+def test_duplicate_start_and_stop_do_not_apply_partial_results(library, monkeypatch):
+    _, _, source_id = library
+    entered = Event()
+
+    def blocking_probe(media, stop):
+        entered.set()
+        assert stop.wait(3)
+        raise ProbeError("stopped")
+
+    monkeypatch.setattr(audio_scan, "probe", blocking_probe)
+    scan = audio_scan.start([source_id], "series")
+    assert entered.wait(3)
+    assert audio_scan.start([source_id], "series")["id"] == scan["id"]
+    audio_scan.stop(scan["id"])
+    stopped = wait_job(scan["id"], "stopped")
+    assert not stopped["processed"]
+    assert [row["name"] for row in catalog_v4.season_dubbings_for_show(20)] == ["Manual series"]
+
+
+def test_paths_stay_inside_mount_and_service_metadata_is_ignored(library):
+    source = sources()[0]
+    with pytest.raises(ProbeError):
+        input_for("nfs://fixture/media/%2e%2e/movie.mkv", source)
+    assert track_name("SoundHandler") is None
+    assert track_name("DTS-HD MA 5.1") is None
+    assert track_name("JAM") == "JAM"
+
+
+def test_targeted_retry_preserves_previous_report(library, monkeypatch):
+    _, _, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
+    first = run_scan(source_id)
+    retry = audio_scan.start([source_id], "series", True, 21)
+    result = wait_job(retry["id"], "ready")
+    assert result["total"] == result["probed"] == 1
+    report = audio_scan.report(retry["id"], 1)
+    assert report["partial"] and report["items"][0]["total"] == 2
+    assert {job["id"] for job in audio_scan.recent_jobs()} == {first["id"], retry["id"]}
+    assert audio_scan.report(first["id"], 1)["changed"] == 2

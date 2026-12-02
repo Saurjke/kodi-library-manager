@@ -80,6 +80,7 @@ class Dubbing(StoredRecord):
     media_type: Literal["movie", "episode"]
     media_id: int
     name: str
+    source: Literal["manual", "file"] = "manual"
 
 
 class SeasonDubbing(StoredRecord):
@@ -88,6 +89,7 @@ class SeasonDubbing(StoredRecord):
     name: str
     position: int
     dubbing_type: str | None
+    source: Literal["manual", "file"] = "manual"
 
 
 class EpisodeDubbing(BaseModel):

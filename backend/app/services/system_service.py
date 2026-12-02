@@ -94,7 +94,7 @@ class SystemService:
             items=[dict(x) for x in c.execute(text(duplicates.page_sql('movies', where, order, duplicate_filter)),{**params,'limit':max(0,min(per_page,total-(page-1)*per_page)),'offset':(page-1)*per_page}).mappings()]
         with sqlite_engine.connect() as c:
             for item in items:
-                item['dubbing_count']=c.execute(text("SELECT COUNT(*) FROM dubbings WHERE media_type='movie' AND media_id=:id"),{'id':item['id']}).scalar_one()
+                item['dubbing_count']=c.execute(text("SELECT COUNT(*) FROM movie_dubbings_display WHERE media_id=:id"),{'id':item['id']}).scalar_one()
         return {"items":items,"total":total,"page":page,"per_page":per_page,"pages":(total+per_page-1)//per_page,"duplicates_scanning":scanning}
     def related_movies(self,movie_id,limit=12):
         with sqlite_engine.connect() as c:
@@ -128,7 +128,7 @@ class SystemService:
             rows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,resolution,video_codec,hdr,hdr_detail,rating,play_count,date_added,set_id FROM movies")).mappings()]
             state = c.execute(text("SELECT source_db,synced_at FROM sync_state WHERE id=1")).mappings().first()
             show_ratings = [dict(r) for r in c.execute(text("SELECT id,genres,rating FROM shows")).mappings()]
-            movies_with_dubbings = c.execute(text("SELECT COUNT(*) FROM movies m WHERE EXISTS (SELECT 1 FROM dubbings d WHERE d.media_type='movie' AND d.media_id=m.id)")).scalar_one()
+            movies_with_dubbings = c.execute(text("SELECT COUNT(DISTINCT media_id) FROM movie_dubbings_display")).scalar_one()
         resolutions=Counter(); codecs=Counter(); hdr=Counter(); decades=Counter(); genres=Counter(); ratings=Counter()
         watched=0; unrated=0; release_years=Counter()
         for r in rows:

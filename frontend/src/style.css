@@ -2669,6 +2669,28 @@ button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:no
 }
 
 /* Panel outlines separate adjacent surfaces in both color modes. */
+.dashboard-audio-scan { display: flex; justify-content: flex-end; margin: .75rem 0 1rem; }
+.dashboard-audio-scan a { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; }
+.dashboard-audio-scan a, .audio-scan .release-secondary {
+  min-height: 40px;
+  padding: .55rem .85rem;
+  border: 1px solid var(--palette-line-185);
+  border-radius: .62rem;
+  background: var(--palette-surface-224);
+  color: var(--palette-ink-250);
+  cursor: pointer;
+}
+:root[data-theme="light"] :is(.dashboard-audio-scan a,.audio-scan .release-secondary) {
+  background: var(--palette-surface-229);
+  border-color: var(--palette-line-189);
+  color: var(--palette-ink-257);
+}
+:is(.dashboard-audio-scan a,.audio-scan .release-secondary):hover:not(:disabled) {
+  background: color-mix(in srgb,var(--palette-surface-225) 14%,transparent);
+}
+.audio-scan .release-secondary:disabled { opacity: .55; cursor: default; }
+.audio-scan .scan-row-body > a { color: var(--status-ink); text-underline-offset: .15em; }
+.dub-file-label { margin-inline-start: .45rem; opacity: .8; }
 :root[data-theme] :is(.summary,.catalog,.collection-detail-page,.media-detail,
   .dash-panel,.metric-card,.klm-platform-card,.rating-chart-card,.release-heatmap-card,
   .dash-quicklook-card,.replacement-section,.changelog-card) {

@@ -1,0 +1,9 @@
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: "${KLM_MEDIA_DIR:?Set KLM_MEDIA_DIR to the NAS media directory}"
+        target: /media/klm
+        read_only: true
+        bind:
+          create_host_path: false

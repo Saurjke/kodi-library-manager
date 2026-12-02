@@ -2,6 +2,13 @@
 
 All project changes, with the newest release first.
 
+## v1.10.0 — Audio track scanning
+
+- Added Audio track scan to Home for movies and shows, with stop and resume.
+- Repeat scans skip unchanged files and show how many results came from the cache.
+- Before updating, KLM previews changes for each movie or season and lists errors and unnamed tracks.
+- Dubs are combined by season. Manual entries are preserved during repeat imports and incomplete scans.
+
 ## v1.9.1 — Safer access and reliable synchronization
 
 - By default, the KLM port is reachable only from the host. Set the NAS address in .env to enable access from a trusted network.

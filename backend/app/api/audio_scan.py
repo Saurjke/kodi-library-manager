@@ -1,0 +1,83 @@
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.services import audio_scan
+from app.services.audio_probe import ProbeError
+
+
+router = APIRouter(prefix="/audio-scan")
+
+
+class ScanInput(BaseModel):
+    folders: list[str] = Field(min_length=1, max_length=100)
+    kind: Literal["series", "movies", "all"] = "series"
+    force: bool = False
+    file_id: int | None = Field(default=None, gt=0)
+
+
+class ApplyInput(BaseModel):
+    skip_warnings: bool = False
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def job_response(value):
+    if value is None:
+        raise HTTPException(404, "scan_not_found")
+    if value["summary"] is not None:
+        value["summary"].pop("groups", None)
+    return value
+
+
+@router.get("/folders")
+def folders():
+    try:
+        return {"items": audio_scan.folders()}
+    except ProbeError as error:
+        raise HTTPException(422, error.code) from None
+
+
+@router.get("/latest")
+def latest():
+    value = audio_scan.job()
+    return job_response(value) if value else None
+
+
+@router.post("/jobs")
+def start(payload: ScanInput):
+    try:
+        return job_response(audio_scan.start(payload.folders, payload.kind, payload.force, payload.file_id))
+    except ProbeError as error:
+        raise HTTPException(422, error.code) from None
+
+
+@router.get("/jobs")
+def recent():
+    return {"items": audio_scan.recent_jobs()}
+
+
+@router.get("/jobs/{job_id}")
+def status(job_id: str):
+    return job_response(audio_scan.job(job_id))
+
+
+@router.post("/jobs/{job_id}/stop")
+def stop(job_id: str):
+    return job_response(audio_scan.stop(job_id))
+
+
+@router.get("/jobs/{job_id}/report")
+def report(job_id: str, page: int = Query(1, ge=1), issues: bool = False):
+    value = audio_scan.report(job_id, page, issues)
+    if value is None:
+        raise HTTPException(404, "scan_not_found")
+    return value
+
+
+@router.post("/jobs/{job_id}/apply")
+def apply(job_id: str, payload: ApplyInput):
+    try:
+        return job_response(audio_scan.apply(job_id, payload.skip_warnings, payload.revision))
+    except ProbeError as error:
+        raise HTTPException(409, error.code) from None

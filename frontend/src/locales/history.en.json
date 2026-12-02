@@ -1,4 +1,9 @@
 {
+  "Проверка озвучек по файлам": "Audio track scanning",
+  "На главной появилась «Проверка озвучек» для фильмов и сериалов. Проверку можно остановить и продолжить.": "Added Audio track scan to Home for movies and shows, with stop and resume.",
+  "Повторная проверка пропускает неизменившиеся файлы и показывает, сколько результатов взято из кэша.": "Repeat scans skip unchanged files and show how many results came from the cache.",
+  "Перед обновлением KLM показывает изменения по каждому фильму или сезону и отдельный список ошибок и дорожек без названия.": "Before updating, KLM previews changes for each movie or season and lists errors and unnamed tracks.",
+  "Озвучки объединяются по сезону. Ручные записи сохраняются даже при повторном импорте и неполной проверке.": "Dubs are combined by season. Manual entries are preserved during repeat imports and incomplete scans.",
   "Безопасный доступ и надёжная синхронизация": "Safer access and reliable synchronization",
   "По умолчанию порт KLM доступен только на сервере. Для доступа из доверенной сети в .env указывается адрес NAS.": "By default, the KLM port is reachable only from the host. Set the NAS address in .env to enable access from a trusted network.",
   "Фильмы, сериалы и коллекции сохраняются одной транзакцией. Сбой сохраняет предыдущий каталог и дату успешной синхронизации.": "Movies, TV shows and collections are saved in one transaction. If a sync fails, the previous catalog and last successful sync time are preserved.",
