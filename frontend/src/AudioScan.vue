@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Headphones, Plus, ScanLine, Square, Trash2, X} from '@lucide/vue';
+import {Check, ChevronDown, ChevronLeft, ChevronRight, FileUp, Folder, Headphones, Pencil, Plus, ScanLine, Square, Trash2, X} from '@lucide/vue';
 import {locale, t} from './i18n';
 
 type Kind = 'series' | 'movies' | 'all';
-type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number; origin:'kodi'|'manual'|'mounted'};
+type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number; origin:'kodi'|'manual'|'mounted'|'xml'};
 type State = 'scanning' | 'stopping' | 'ready' | 'stopped' | 'applying' | 'applied' | 'failed';
 type Job = {
  id:string; status:State; kind:Kind; folders:string[]; total:number; processed:number;
@@ -18,7 +18,7 @@ type Diff = {
  coverage:{name:string; files:number}[];
 };
 type Issue = {
- title:string; season:number; episode:number|null; kind:'movies'|'series'; owner:number; file_id:number; path:string; code:string;
+ title:string; season:number; episode:number|null; kind:'movies'|'series'; owner:number; path:string; code:string;
  tracks:{index:number; name:string|null; language:string|null; codec:string|null; channels:number|null}[];
 };
 const props = defineProps<{visible:boolean}>();
@@ -35,11 +35,13 @@ const busy = ref(false);
 const loading = ref(true);
 const skipWarnings = ref(false);
 const folderForm = ref(false);
+const editingFolder = ref<FolderItem|null>(null);
 const folderAddress = ref('');
 const folderTitle = ref('');
 const changingFolders = ref(false);
 const addressInput = ref<HTMLInputElement|null>(null);
-const force = ref(false);
+const sourcesFile = ref<HTMLInputElement|null>(null);
+const sourcesResult = ref<{added:number; skipped:number}|null>(null);
 const page = ref(1);
 const issuePage = ref(1);
 const modal = ref<HTMLDialogElement|null>(null);
@@ -112,6 +114,10 @@ const errorNames: Record<string,string> = {
  invalid_nfs_folder:'Введите адрес NFS-папки с локальным IP NAS и путём до папки.',
  unknown_nfs_host:'Сначала синхронизируйте каталог Kodi с файлами с этого NAS.',
  folder_limit:'Можно добавить до 100 папок.',
+ folder_not_found:'Эта папка больше недоступна.',
+ folder_exists:'Этот адрес уже есть в списке.',
+ invalid_sources_xml:'Не удалось прочитать видеоисточники из sources.xml.',
+ sources_too_large:'Размер sources.xml превышает 512 КБ.',
 };
 
 function message(cause:unknown) {
@@ -137,8 +143,10 @@ function accept(value: Job|null, announce = false) {
  job.value = value;
  if (value && value.id !== seenJobId) {
   seenJobId = value.id;
-  folderIds.value = value.folders;
-  kind.value = value.kind;
+  if (!previous || announce || active.value) {
+   folderIds.value = value.folders;
+   kind.value = value.kind;
+  }
   skipWarnings.value = false;
   page.value = issuePage.value = 1;
   report.value = issues.value = null;
@@ -170,14 +178,16 @@ async function loadFolders() {
  loading.value = true;
  try {
   folders.value = (await request<{items:FolderItem[]}>('/folders')).items;
-  if (!job.value && !folderIds.value.length) folderIds.value = folders.value.filter(folder => folder.available).map(folder => folder.id);
  } catch (cause) { message(cause); }
  finally { loading.value = false; }
 }
 
-function showFolderForm() {
- folderForm.value = !folderForm.value;
- if (folderForm.value) void nextTick(() => addressInput.value?.focus());
+function showFolderForm(folder?:FolderItem) {
+ editingFolder.value = folder ?? null;
+ folderAddress.value = folder?.path ?? '';
+ folderTitle.value = folder?.title ?? '';
+ folderForm.value = true;
+ void nextTick(() => addressInput.value?.focus());
 }
 
 async function saveFolder() {
@@ -185,9 +195,11 @@ async function saveFolder() {
  changingFolders.value = true;
  error.value = '';
  try {
-  const result = await request<{id:string}>('/folders', {address:folderAddress.value.trim(), title:folderTitle.value.trim() || null});
+  const edited = editingFolder.value;
+  const body = {address:folderAddress.value.trim(), title:folderTitle.value.trim() || null};
+  const result = await request<{id:string}>(edited ? '/folders/'+edited.id : '/folders', body, edited ? 'PUT' : 'POST');
   await loadFolders();
-  if (!folderIds.value.includes(result.id)) folderIds.value.push(result.id);
+  if (!edited && !folderIds.value.includes(result.id)) folderIds.value.push(result.id);
   folderAddress.value = folderTitle.value = '';
   folderForm.value = false;
  } catch (cause) { message(cause); }
@@ -201,6 +213,23 @@ async function removeFolder(folder:FolderItem) {
  try {
   await request('/folders/'+folder.id, undefined, 'DELETE');
   folderIds.value = folderIds.value.filter(id => id !== folder.id);
+  folderForm.value = false;
+  await loadFolders();
+ } catch (cause) { message(cause); }
+ finally { changingFolders.value = false; }
+}
+
+async function importSources(event:Event) {
+ const input = event.target as HTMLInputElement;
+ const file = input.files?.[0];
+ input.value = '';
+ if (!file || active.value || changingFolders.value) return;
+ error.value = '';
+ sourcesResult.value = null;
+ if (file.size > 512 * 1024) { error.value = 'sources_too_large'; return; }
+ changingFolders.value = true;
+ try {
+  sourcesResult.value = await request<{added:number; skipped:number}>('/folders/import', {xml:await file.text()});
   await loadFolders();
  } catch (cause) { message(cause); }
  finally { changingFolders.value = false; }
@@ -254,14 +283,8 @@ async function send(path:string, body:object = {}) {
  finally { busy.value = false; }
 }
 
-function start(forced = false) {
- force.value = false;
- void send('/jobs', {folders:availableIds.value, kind:kind.value, force:forced});
-}
-
-function retryFile(issue:Issue) {
- if (!job.value) return;
- void send('/jobs', {folders:job.value.folders, kind:issue.kind, force:true, file_id:issue.file_id});
+function start() {
+ void send('/jobs', {folders:availableIds.value, kind:kind.value});
 }
 
 function apply() {
@@ -312,24 +335,28 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      <input v-model="folderIds" type="checkbox" :value="folder.id" :disabled="!folder.available || active">
      <Folder :size="18" aria-hidden="true"/>
      <span><strong>{{folder.title}}</strong><small>{{folder.path}}</small></span>
-     <small>{{folder.available ? fileLabel(folderCount(folder)) : t('Папка недоступна')}}<br>
-      {{t(folder.origin==='kodi'?'Из Kodi':folder.origin==='manual'?'Добавлена вручную':'Подключена на NAS')}}</small>
+     <small class="scan-folder-meta">
+      <span>{{folder.available ? fileLabel(folderCount(folder)) : t('Папка недоступна')}}</span>
+      <span>{{t(folder.origin==='xml'?'Из sources.xml':folder.origin==='kodi'?'Из Kodi':folder.origin==='manual'?'Добавлена вручную':'Подключена на NAS')}}</span>
+     </small>
      </label>
-     <button v-if="folder.origin==='manual'" class="release-secondary" type="button" :disabled="active||changingFolders"
-       :aria-label="t('Убрать папку {0}',folder.title)" @click="removeFolder(folder)"><Trash2 :size="17" aria-hidden="true"/></button>
+     <button class="release-secondary" type="button" :disabled="active||changingFolders"
+       :aria-label="t('Редактировать папку {0}',folder.title)" @click="showFolderForm(folder)"><Pencil :size="17" aria-hidden="true"/></button>
     </div>
    </div>
    <div class="scan-actions">
-    <button v-if="folders.length" class="primary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="start()">
-     <ScanLine :size="17" aria-hidden="true"/> {{job?.status==='stopped' ? t('Продолжить проверку') : t('Проверить изменения')}}
+    <button v-if="folders.length" class="primary" type="button" :disabled="active||busy||changingFolders||!targets" @click="start">
+     <ScanLine :size="17" aria-hidden="true"/> {{t('Сканировать папки')}}
     </button>
-    <button v-if="folders.length" class="release-secondary" type="button" :disabled="active||busy||!folderIds.length||!targets" @click="force=!force">
-     {{t('Перепроверить файлы')}}
-    </button>
-    <button class="release-secondary" type="button" :aria-expanded="folderForm" :disabled="active||changingFolders" @click="showFolderForm">
+    <button class="release-secondary" type="button" :aria-expanded="folderForm&&!editingFolder" :disabled="active||changingFolders" @click="showFolderForm()">
      <Plus :size="17" aria-hidden="true"/> {{t('Добавить папку')}}
     </button>
+    <button class="release-secondary" type="button" :disabled="active||changingFolders" @click="sourcesFile?.click()">
+     <FileUp :size="17" aria-hidden="true"/> {{t('Импорт sources.xml')}}
+    </button>
+    <input ref="sourcesFile" type="file" accept=".xml,application/xml,text/xml" hidden @change="importSources">
    </div>
+   <p v-if="sourcesResult" role="status">{{t('Добавлено папок: {0}. Пропущено: {1}.',sourcesResult.added,sourcesResult.skipped)}}</p>
    <form v-if="folderForm" class="scan-folder-form" @submit.prevent="saveFolder">
     <label>{{t('Адрес NFS-папки')}}
      <input ref="addressInput" v-model="folderAddress" class="dubbing-add-input" autocomplete="off"
@@ -339,15 +366,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      <input v-model="folderTitle" class="dubbing-add-input" autocomplete="off" maxlength="100">
     </label>
     <div class="scan-form-actions">
-     <button class="primary" type="submit" :disabled="active||changingFolders||!folderAddress.trim()">{{t('Добавить')}}</button>
+     <button class="primary" type="submit" :disabled="active||changingFolders||!folderAddress.trim()">{{t(editingFolder?'Сохранить':'Добавить')}}</button>
      <button class="release-secondary" type="button" @click="folderForm=false">{{t('Отмена')}}</button>
+     <button v-if="editingFolder&&(editingFolder.origin==='manual'||editingFolder.origin==='xml')" class="release-secondary"
+       type="button" :disabled="active||changingFolders" @click="removeFolder(editingFolder)">
+      <Trash2 :size="17" aria-hidden="true"/> {{t('Убрать папку из списка')}}
+     </button>
     </div>
    </form>
-   <div v-if="force" class="scan-confirm">
-    <p>{{t('Все файлы выбранных папок будут прочитаны заново.')}}</p>
-    <button class="primary" type="button" @click="start(true)">{{t('Начать перепроверку')}}</button>
-    <button class="release-secondary" type="button" @click="force=false">{{t('Отмена')}}</button>
-   </div>
   </section>
 
   <p v-if="error" class="error" role="alert">{{t(errorNames[error] || 'Не удалось получить данные проверки.')}}</p>
@@ -422,7 +448,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
        <small v-for="track in item.tracks.filter(track => !track.name)" :key="track.index">
         {{t('Дорожка {0} без названия',track.index+1)}} · {{[track.language,track.codec,track.channels].filter(Boolean).join(' · ') || '—'}}
        </small>
-       <button v-if="item.path" class="release-secondary" type="button" :disabled="busy" @click="retryFile(item)">{{t('Перепроверить файл')}}</button>
       </li>
      </ul>
      <div v-if="issues.total>30" class="scan-actions scan-row-body">
@@ -469,9 +494,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-form-actions { display: flex; flex-wrap: wrap; gap: .5rem; grid-column: 1/-1; }
 .scan-folder { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; gap: .75rem; align-items: center; border: 1px solid var(--surface-border); border-radius: .65rem; padding: .65rem .8rem; }
 .scan-folder strong, .scan-folder small { display: block; overflow-wrap: anywhere; }
+.scan-folder .scan-folder-meta { display: grid; justify-self: end; text-align: end; }
 .scan-folder input, .scan-apply input { accent-color: var(--focus-outline); }
-.scan-confirm, .scan-row-body, .scan-issue-list { display: grid; gap: .65rem; }
-.scan-confirm { justify-items: start; }
+.scan-row-body, .scan-issue-list { display: grid; gap: .65rem; }
 .scan-row-body > a { justify-self: start; }
 .scan-progress { display: grid; gap: .5rem; font-variant-numeric: tabular-nums; }
 .scan-progress progress { display: block; width: 100%; height: .65rem; accent-color: var(--focus-outline); }
@@ -498,7 +523,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-issue-list li { display: grid; gap: .3rem; padding: .65rem 0; }
 .scan-issue-list li + li { border-top: 1px solid var(--surface-border); }
 .scan-issue-list code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.scan-issue-list button { justify-self: start; }
 .scan-apply { justify-content: space-between; }
 .scan-apply label { display: flex; align-items: center; gap: .5rem; }
 .scan-dialog { margin: auto; }

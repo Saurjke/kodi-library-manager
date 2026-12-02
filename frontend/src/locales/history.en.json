@@ -1,4 +1,8 @@
 {
+  "Точные папки Kodi и единый запуск сканирования": "Exact Kodi folders and a single scan action",
+  "Одна кнопка сканирует отмеченные папки и проверяет только новые и изменившиеся файлы.": "One button scans the selected folders and probes only new or changed files.",
+  "Список видеоисточников можно импортировать из sources.xml. Имя и адрес папки можно изменить прямо в портале.": "Import video sources from sources.xml and edit folder names and addresses in KLM.",
+  "Папки одного тома показаны отдельно, а счётчики и подписи выровнены по правому краю.": "Folders on the same volume are listed separately, with numbers and source labels aligned on the right.",
   "Папки Kodi без ручной настройки": "Kodi folders without manual setup",
   "Проверка озвучек автоматически показывает NFS-папки из синхронизированного каталога Kodi.": "Audio scanning automatically lists NFS folders from the synced Kodi library.",
   "Дополнительные папки на известном NAS можно добавить на портале. Для прямого NFS-доступа сопоставления в .env не нужны.": "Add other folders on a known NAS from the portal. Direct NFS access needs no .env path mappings.",

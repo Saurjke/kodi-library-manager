@@ -2,6 +2,12 @@
 
 All project changes, with the newest release first.
 
+## v1.10.2 — Exact Kodi folders and a single scan action
+
+- One button scans the selected folders and probes only new or changed files.
+- Import video sources from sources.xml and edit folder names and addresses in KLM.
+- Folders on the same volume are listed separately, with numbers and source labels aligned on the right.
+
 ## v1.10.1 — Kodi folders without manual setup
 
 - Audio scanning automatically lists NFS folders from the synced Kodi library.

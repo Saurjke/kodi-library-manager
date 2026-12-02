@@ -181,16 +181,18 @@ def test_discovers_kodi_nfs_roots_without_configuration_and_keeps_cache(library,
         connection.execute(text("UPDATE movies SET file_path='nfs://192.168.1.10/volume1/HDD%201/Movies/movie.mkv'"))
         connection.execute(text("""UPDATE episodes_local SET file_path='nfs://192.168.1.10/volume1/HDD 1/Shows/' ||
             CASE id WHEN 21 THEN 'one.mkv' ELSE 'two.mkv' END"""))
-    automatic, = audio_scan.folders()
-    assert automatic["path"] == "nfs://192.168.1.10/volume1/HDD 1/"
-    assert (automatic["origin"], automatic["movies"], automatic["episodes"]) == ("kodi", 1, 2)
+    automatic = audio_scan.folders()
+    assert {row["path"]: (row["origin"], row["movies"], row["episodes"]) for row in automatic} == {
+        "nfs://192.168.1.10/volume1/HDD 1/Movies/": ("kodi", 1, 0),
+        "nfs://192.168.1.10/volume1/HDD 1/Shows/": ("kodi", 0, 2),
+    }
 
-    custom = audio_scan.add_folder("nfs://192.168.1.10/volume1/HDD 1/Shows/", "Only shows")
+    custom = audio_scan.save_folder("nfs://192.168.1.10/volume1/HDD 1/Shows/Special/", "Special")
     assert any(item["id"] == custom and item["origin"] == "manual" for item in audio_scan.folders())
     with pytest.raises(ProbeError, match="unknown_nfs_host"):
-        audio_scan.add_folder("nfs://192.168.1.11/other/")
+        audio_scan.save_folder("nfs://192.168.1.11/other/")
     with pytest.raises(ProbeError, match="invalid_nfs_folder"):
-        audio_scan.add_folder("nfs://192.168.1.10/volume1/%2e%2e/")
+        audio_scan.save_folder("nfs://192.168.1.10/volume1/%2e%2e/")
 
     calls = []
 
@@ -204,9 +206,64 @@ def test_discovers_kodi_nfs_roots_without_configuration_and_keeps_cache(library,
     monkeypatch.setattr(audio_probe, "locate", locate)
     monkeypatch.setattr(audio_scan, "probe", probe)
     monkeypatch.setenv("KLM_AUDIO_SOURCES", '[{"name":"Old mount","kodi":"nfs://192.168.1.10/volume1/","folder":"absent"}]')
-    scan = run_scan(automatic["id"])
+    folder_ids = [folder["id"] for folder in automatic]
+    scan = wait_job(audio_scan.start(folder_ids, "all")["id"], "ready")
     assert scan["total"] == len(calls) == 3
-    assert run_scan(automatic["id"])["cached"] == len(calls) == 3
+    assert wait_job(audio_scan.start(folder_ids, "all")["id"], "ready")["cached"] == len(calls) == 3
     assert audio_scan.remove_folder(custom)
     monkeypatch.delenv("KLM_AUDIO_SOURCES")
-    assert audio_scan.folders() == [automatic]
+    assert audio_scan.folders() == automatic
+
+
+def test_sources_xml_and_folder_edit_restrict_scan_to_exact_kodi_paths(library, monkeypatch):
+    engine, _, _ = library
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    root = "nfs://192.168.1.10/volume4/HDD 4/"
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE movies SET file_path=:path"), {"path": root + "Фильмы/movie.mkv"})
+        for episode_id, name in [(21, "Сезон 1"), (22, "Сезон 2")]:
+            connection.execute(text("UPDATE episodes_local SET file_path=:path WHERE id=:id"),
+                               {"path": root+"Сериалы/"+name+"/episode.mkv", "id": episode_id})
+
+    xml = f"""<sources><video><source><name>Сериалы HDD 4</name>
+      <path>{root.replace(' ', '%20')}Сериалы/</path><path>{root}Аниме/</path></source>
+      <source><name>Другая сеть</name><path>nfs://192.168.1.70/new/</path></source>
+      </video><music><source><name>Music</name><path>{root}Music/</path></source></music></sources>"""
+    assert audio_scan.import_folders(xml) == {"added": 2, "skipped": 1}
+    folders = audio_scan.folders()
+    assert {item["path"] for item in folders} == {root+"Сериалы/", root+"Аниме/"}
+    series = next(row for row in folders if row["path"].endswith("Сериалы/"))
+    assert series["title"] == "Сериалы HDD 4" and series["episodes"] == 2
+    assert audio_scan.save_folder(root+"Сериалы/Сезон 1/", "Сезон 1", series["id"]) == series["id"]
+    assert audio_scan.import_folders(xml) == {"added": 0, "skipped": 1}
+    assert next(item for item in audio_scan.folders() if item["id"] == series["id"])["episodes"] == 1
+
+    calls = []
+
+    def locate(host, path, folder):
+        return RemoteFile(host, path, folder, 3, (len(path),), 512)
+
+    def probe(media, stop):
+        calls.append(media.remote.path)
+        return [track("Studio")]
+
+    monkeypatch.setattr(audio_probe, "locate", locate)
+    monkeypatch.setattr(audio_scan, "probe", probe)
+    first = run_scan(series["id"])
+    assert first["total"] == 1 and calls == ["/volume4/HDD 4/Сериалы/Сезон 1/episode.mkv"]
+    assert run_scan(series["id"])["cached"] == len(calls) == 1
+    assert audio_scan.report(first["id"], 1)["partial"]
+    with pytest.raises(ProbeError, match="invalid_sources_xml"):
+        audio_scan.import_folders("<!DOCTYPE sources><sources><video/></sources>")
+
+
+def test_scan_flags_deleted_movie_without_erasing_imported_names(library, monkeypatch):
+    _, folder, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
+    apply_scan(run_scan(source_id, "movies"))
+    (folder / "movie.mkv").unlink()
+    scan = run_scan(source_id, "movies")
+    assert scan["warnings"] == 1 and scan["cached"] == 0
+    assert audio_scan.report(scan["id"], 1, True)["items"][0]["code"] == "missing"
+    assert audio_scan.report(scan["id"], 1)["changed"] == 0
+    assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie", "Studio"]

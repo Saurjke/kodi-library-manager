@@ -6,7 +6,9 @@ import re
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event, Lock, Thread
+from xml.etree import ElementTree
 
 from sqlalchemy import text
 
@@ -27,7 +29,10 @@ ACTIVE = {"scanning", "stopping", "applying"}
 
 def setup(connection):
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_user_folders (
-        id TEXT PRIMARY KEY, title TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE)""")
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE,
+        origin TEXT NOT NULL DEFAULT 'manual')""")
+    if "origin" not in {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(audio_user_folders)")}:
+        connection.exec_driver_sql("ALTER TABLE audio_user_folders ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual'")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_jobs (
         id TEXT PRIMARY KEY, status TEXT NOT NULL, folders TEXT NOT NULL, kind TEXT NOT NULL,
         total INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -86,21 +91,49 @@ def kodi_folders(rows):
         parts = path.strip("/").split("/")
         if len(parts) < 2:
             continue
-        depth = 2 if len(parts) > 2 and re.fullmatch(r"volume\d+", parts[0], re.IGNORECASE) else 1
+        # A Synology volume and share can contain separate video sources.
+        depth = min(3, len(parts) - 1) if re.fullmatch(r"volume\d+", parts[0], re.IGNORECASE) else 1
         prefix = f"nfs://{host}/" + "/".join(parts[:depth]) + "/"
         key = source_id(prefix)
         if key not in result:
-            result[key] = Source(key, parts[depth - 1], prefix, None, "kodi")
+            label = f"{parts[2]} · {parts[1]}" if depth == 3 else parts[depth - 1]
+            result[key] = Source(key, label, prefix, None, "kodi")
     return result
+
+
+def backing_directory(prefix, mounted):
+    source = next((item for item in mounted if item.available and prefix.startswith(item.prefix)), None)
+    if not source:
+        return None
+    try:
+        directory = (source.directory / prefix.removeprefix(source.prefix)).resolve()
+        return directory if directory.is_relative_to(source.directory) else None
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def scan_sources(connection, rows):
     combined = kodi_folders(rows)
-    for item in connection.execute(text("SELECT * FROM audio_user_folders")).mappings():
-        combined[item["id"]] = Source(item["id"], item["title"], item["prefix"], None, "manual")
-    for item in sources():
-        if item.available or item.id not in combined:
+    mounted = sources()
+    saved = [dict(row) for row in connection.execute(text("SELECT * FROM audio_user_folders ORDER BY rowid")).mappings()]
+    imported_hosts = {address[0] for item in saved if item["origin"] == "xml"
+                      if (address := lan_path(item["prefix"]))}
+    for key, item in list(combined.items()):
+        host, _ = lan_path(item.prefix)
+        if host in imported_hosts:
+            del combined[key]
+    saved_prefixes = {item["prefix"] for item in saved}
+    combined = {key: item for key, item in combined.items() if item.prefix not in saved_prefixes}
+    for item in saved:
+        combined[item["id"]] = Source(item["id"], item["title"], item["prefix"], None, item["origin"])
+    for item in mounted:
+        if not any(other.prefix.startswith(item.prefix) for other in combined.values()):
             combined[item.id] = item
+    for key, item in list(combined.items()):
+        if item.directory is None:
+            directory = backing_directory(item.prefix, mounted)
+            if directory and directory.is_dir():
+                combined[key] = Source(item.id, item.title, item.prefix, directory, item.origin)
     return sorted(combined.values(), key=lambda item: (not item.available, item.directory is None, -len(item.prefix)))
 
 
@@ -116,27 +149,96 @@ def folders():
             for item in configured]
 
 
-def add_folder(address, title=None):
-    parsed = lan_path(clean_path(address.strip()))
-    if not parsed:
+def validate_folder(address, known_hosts, mounted):
+    cleaned = clean_path(address.strip()).rstrip("/") + "/"
+    if len(cleaned) > 2048 or any(ord(char) < 32 for char in cleaned) or any(
+        part in {".", ".."} for part in cleaned.split("/")
+    ):
         raise ProbeError("invalid_nfs_folder")
-    host, path = parsed
-    prefix = f"nfs://{host}{path}/"
-    key = source_id(prefix)
+    parsed = lan_path(cleaned)
+    if parsed:
+        host, path = parsed
+        if host not in known_hosts and backing_directory(cleaned, mounted) is None:
+            raise ProbeError("unknown_nfs_host")
+        return f"nfs://{host}{path}/"
+    if backing_directory(cleaned, mounted) is not None:
+        return cleaned
+    raise ProbeError("invalid_nfs_folder")
+
+
+def catalog_hosts(rows):
+    return {parsed[0] for row in rows if (parsed := lan_path(clean_path(row["path"])))}
+
+
+def save_folder(address, title=None, folder_id=None):
     with sqlite_engine.begin() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-        known = kodi_folders(catalog(connection))
-        if not any(item.prefix.startswith(f"nfs://{host}/") for item in known.values()):
-            raise ProbeError("unknown_nfs_host")
-        if key not in known:
-            count = connection.execute(text("SELECT COUNT(*) FROM audio_user_folders")).scalar_one()
-            exists = connection.execute(text("SELECT 1 FROM audio_user_folders WHERE id=:id"), {"id": key}).first()
-            if count >= 100 and not exists:
-                raise ProbeError("folder_limit")
-            connection.execute(text("""INSERT INTO audio_user_folders(id,title,prefix) VALUES(:id,:title,:prefix)
-                ON CONFLICT(id) DO UPDATE SET title=excluded.title"""),
-                               {"id": key, "title": (title or "").strip() or path.rsplit("/", 1)[-1], "prefix": prefix})
-    return key
+        rows = catalog(connection)
+        prefix = validate_folder(address, catalog_hosts(rows), sources())
+        configured = scan_sources(connection, rows)
+        current = next((item for item in configured if item.id == folder_id), None)
+        if folder_id and current is None:
+            raise ProbeError("folder_not_found")
+        duplicate = next((item for item in configured if item.prefix == prefix and item.id != folder_id), None)
+        if duplicate:
+            if folder_id:
+                raise ProbeError("folder_exists")
+            return duplicate.id
+        key = folder_id or source_id(prefix)
+        existing = connection.execute(text("SELECT prefix FROM audio_user_folders WHERE id=:id"), {"id": key}).scalar()
+        if not folder_id and existing and existing != prefix:
+            key = uuid.uuid4().hex
+            existing = None
+        if existing is None and connection.execute(text("SELECT COUNT(*) FROM audio_user_folders")).scalar_one() >= 100:
+            raise ProbeError("folder_limit")
+        origin = "xml" if current and current.origin == "xml" else "manual"
+        connection.execute(text("""INSERT INTO audio_user_folders(id,title,prefix,origin)
+            VALUES(:id,:title,:prefix,:origin)
+            ON CONFLICT(id) DO UPDATE SET title=excluded.title,prefix=excluded.prefix,origin=excluded.origin"""),
+                           {"id": key, "title": (title or "").strip() or Path(prefix.rstrip("/")).name,
+                            "prefix": prefix, "origin": origin})
+        return key
+
+
+def import_folders(payload):
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", payload, re.IGNORECASE):
+        raise ProbeError("invalid_sources_xml")
+    try:
+        document = ElementTree.fromstring(payload)
+    except (ElementTree.ParseError, ValueError) as error:
+        raise ProbeError("invalid_sources_xml") from error
+    video = document.find("video") if document.tag == "sources" else None
+    if video is None:
+        raise ProbeError("invalid_sources_xml")
+    with sqlite_engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        rows = catalog(connection)
+        hosts, mounted = catalog_hosts(rows), sources()
+        saved = list(connection.execute(text("SELECT id,prefix FROM audio_user_folders")).mappings())
+        ids = {row["id"] for row in saved}
+        prefixes = {row["prefix"] for row in saved}
+        added = skipped = 0
+        for source in video.findall("source"):
+            title = (source.findtext("name") or "").strip()[:100]
+            for path in source.findall("path"):
+                try:
+                    prefix = validate_folder(path.text or "", hosts, mounted)
+                except ProbeError:
+                    skipped += 1
+                    continue
+                key = source_id(prefix)
+                if key in ids or prefix in prefixes:
+                    continue
+                if len(ids) >= 100:
+                    skipped += 1
+                    continue
+                connection.execute(text("""INSERT INTO audio_user_folders(id,title,prefix,origin)
+                    VALUES(:id,:title,:prefix,'xml')"""),
+                                   {"id": key, "title": title or Path(prefix.rstrip("/")).name, "prefix": prefix})
+                ids.add(key)
+                prefixes.add(prefix)
+                added += 1
+        return {"added": added, "skipped": skipped}
 
 
 def remove_folder(folder_id):

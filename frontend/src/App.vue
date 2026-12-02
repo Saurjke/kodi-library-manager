@@ -237,7 +237,7 @@ const smartMedia=ref<'movies'|'series'>('movies');
 const catalogMedia=ref<'movies'|'series'|'collection'>('movies');
 const related=ref<MediaSummary[]>([]);
 const relatedShows=ref<MediaSummary[]>([]);
-const portalVersion='v1.10.1';
+const portalVersion='v1.10.2';
 
 // Detail-only badge preference. Other screens keep the standard KLM chips.
 type DetailBadgeStyle='standard'|'icon-dark'|'split'|'minimal';

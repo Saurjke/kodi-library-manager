@@ -27,6 +27,10 @@ class FolderInput(BaseModel):
     title: str | None = Field(default=None, max_length=100)
 
 
+class SourcesInput(BaseModel):
+    xml: str = Field(min_length=1, max_length=512 * 1024)
+
+
 def job_response(value):
     if value is None:
         raise HTTPException(404, "scan_not_found")
@@ -46,9 +50,25 @@ def folders():
 @router.post("/folders")
 def add_folder(payload: FolderInput):
     try:
-        return {"id": audio_scan.add_folder(payload.address, payload.title)}
+        return {"id": audio_scan.save_folder(payload.address, payload.title)}
     except ProbeError as error:
         raise HTTPException(422, error.code) from None
+
+
+@router.post("/folders/import")
+def import_folders(payload: SourcesInput):
+    try:
+        return audio_scan.import_folders(payload.xml)
+    except ProbeError as error:
+        raise HTTPException(422, error.code) from None
+
+
+@router.put("/folders/{folder_id}")
+def edit_folder(folder_id: str, payload: FolderInput):
+    try:
+        return {"id": audio_scan.save_folder(payload.address, payload.title, folder_id)}
+    except ProbeError as error:
+        raise HTTPException(404 if error.code == "folder_not_found" else 422, error.code) from None
 
 
 @router.delete("/folders/{folder_id}")
