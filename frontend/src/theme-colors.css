@@ -1,6 +1,9 @@
 /* Shared palette. Theme rules in style.css choose the colors for each component state. */
 :root {
   --action-accent: #2f75d2;
+  --dashboard-success-light: #168459;
+  --media-tab-hover-light: #d3e4fa;
+  --media-tab-selected-hover-light: #2464b9;
   --action-disabled-dark: #29323e;
   --action-disabled-light: #eef0f2;
   --chart-axis-label: #90a7bf;
@@ -1057,6 +1060,7 @@
   --glow-release-current: var(--ring-release-node), 0 0 12px var(--palette-shadow-12);
   --glow-release-marker: 0 0 10px var(--palette-surface-138);
   --surface-border: rgb(154 188 228 / 18%);
+  --table-row-highlight: var(--palette-surface-09);
   --status-ink: var(--palette-ink-42);
   --status-heading: var(--palette-ink-30);
   --poster-surface: var(--palette-surface-186);
@@ -1083,6 +1087,7 @@
   --ring-release-node: 0 0 0 3px var(--palette-shadow-28);
   --glow-release-current: var(--ring-release-node), 0 0 12px var(--palette-shadow-29);
   --surface-border: var(--klm-light-border);
+  --table-row-highlight: var(--palette-surface-236);
   --status-ink: var(--ink-light);
   --status-heading: var(--ink-light);
   --poster-surface: var(--palette-surface-302);

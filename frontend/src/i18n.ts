@@ -54,6 +54,10 @@ export function t(message: string, ...args: unknown[]): string {
   }) : translated;
 }
 
+export function dubbingLabel(value: string): string {
+  return value === 'Русская дорожка' ? t(value) : value;
+}
+
 export function audioFormatLabel(value: string): string {
   return language.value === 'en' ? t(value).replace(/^(\d+) каналов$/, '$1 channels') : value;
 }

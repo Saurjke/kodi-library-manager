@@ -4,17 +4,21 @@ import json
 import logging
 import re
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import BoundedSemaphore, Event, Lock, Thread
 from xml.etree import ElementTree
 
 from sqlalchemy import text
 
 from app.db.sqlite import sqlite_engine
 from app.services.audio_nfs import lan_path
-from app.services.audio_probe import ProbeError, Source, clean_path, display_path, input_for, name_key, probe, signature, source_for, source_id, sources
+from app.services.audio_probe import (
+    ProbeError, Source, clean_path, display_path, dubbed_tracks, excluded_dubbing_name, input_for, name_key, probe, signature,
+    source_contains, source_for, source_id, sources,
+)
 
 
 log = logging.getLogger("uvicorn.error")
@@ -24,47 +28,82 @@ file_lock = Lock()
 current_files: dict[str, dict] = {}
 BATCH_SIZE = 12
 PROBE_REVISION = 1
+TRACK_METADATA_REVISION = 2
 ACTIVE = {"scanning", "stopping", "applying"}
 
 
 def setup(connection):
+    if "dubbing_type" not in {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(dubbings)")}:
+        connection.exec_driver_sql("ALTER TABLE dubbings ADD COLUMN dubbing_type TEXT")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_user_folders (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE,
         origin TEXT NOT NULL DEFAULT 'manual')""")
     if "origin" not in {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(audio_user_folders)")}:
         connection.exec_driver_sql("ALTER TABLE audio_user_folders ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual'")
+    connection.exec_driver_sql("CREATE TABLE IF NOT EXISTS audio_hidden_folders (prefix TEXT PRIMARY KEY)")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_jobs (
         id TEXT PRIMARY KEY, status TEXT NOT NULL, folders TEXT NOT NULL, kind TEXT NOT NULL,
         total INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        summary TEXT, error TEXT)""")
+        summary TEXT, error TEXT, finished_at TEXT, pending INTEGER)""")
+    job_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(audio_scan_jobs)")}
+    if "finished_at" not in job_columns:
+        connection.exec_driver_sql("ALTER TABLE audio_scan_jobs ADD COLUMN finished_at TEXT")
+    if "pending" not in job_columns:
+        connection.exec_driver_sql("ALTER TABLE audio_scan_jobs ADD COLUMN pending INTEGER")
+    connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_folder_runs (
+        job TEXT NOT NULL, folder TEXT NOT NULL, prefix TEXT NOT NULL, total INTEGER NOT NULL,
+        PRIMARY KEY(job, folder))""")
+    connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_folder_history (
+        prefix TEXT PRIMARY KEY, finished_at TEXT NOT NULL)""")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_scan_results (
         job TEXT NOT NULL, kind TEXT NOT NULL, file_id INTEGER NOT NULL, owner INTEGER NOT NULL,
         season INTEGER NOT NULL, episode INTEGER, title TEXT NOT NULL, path TEXT NOT NULL,
-        code TEXT NOT NULL, tracks TEXT NOT NULL, stamp TEXT, reused INTEGER NOT NULL,
+        code TEXT NOT NULL, tracks TEXT NOT NULL, stamp TEXT, reused INTEGER NOT NULL, folders TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY(job, kind, file_id))""")
+    if "folders" not in {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(audio_scan_results)")}:
+        connection.exec_driver_sql("ALTER TABLE audio_scan_results ADD COLUMN folders TEXT NOT NULL DEFAULT '[]'")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_probe_cache (
         path TEXT PRIMARY KEY, stamp TEXT NOT NULL, tracks TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, metadata_revision INTEGER NOT NULL DEFAULT 1)""")
+    if "metadata_revision" not in {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(audio_probe_cache)")}:
+        connection.exec_driver_sql("ALTER TABLE audio_probe_cache ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 1")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_import_names (
         id INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner INTEGER NOT NULL, season INTEGER NOT NULL,
         name TEXT NOT NULL, name_key TEXT NOT NULL, UNIQUE(kind,owner,season,name_key))""")
-    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS movie_dubbings_display AS
-        SELECT id,media_type,media_id,name,'manual' AS source FROM dubbings WHERE media_type='movie'
+    connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_applied_file_stamps (
+        kind TEXT NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL, stamp TEXT NOT NULL,
+        PRIMARY KEY(kind,file_id))""")
+    connection.exec_driver_sql("""INSERT OR IGNORE INTO audio_applied_file_stamps(kind,file_id,path,stamp)
+        SELECT r.kind,r.file_id,r.path,r.stamp FROM audio_scan_results r
+        JOIN audio_scan_jobs j ON j.id=r.job
+        WHERE j.status='applied' AND r.stamp IS NOT NULL AND r.code IN ('ok','unnamed')
+        AND EXISTS (SELECT 1 FROM json_each(j.summary,'$.groups') g
+                    WHERE json_extract(g.value,'$.changes') = 1
+                      AND json_extract(g.value,'$.kind') = r.kind
+                      AND json_extract(g.value,'$.owner') = r.owner
+                      AND json_extract(g.value,'$.season') = r.season)
+        ORDER BY j.rowid DESC""")
+    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS movie_dubbings_visible AS
+        SELECT id,media_type,media_id,name,'manual' AS source,COALESCE(dubbing_type,klm_dub_type(name)) dubbing_type
+        FROM dubbings WHERE media_type='movie' AND NOT klm_dub_excluded(name)
         UNION ALL
-        SELECT -a.id,'movie',a.owner,a.name,'file' FROM audio_import_names a WHERE a.kind='movies'
+        SELECT -a.id,'movie',a.owner,a.name,'file',klm_dub_type(a.name) FROM audio_import_names a
+        WHERE a.kind='movies' AND NOT klm_dub_excluded(a.name)
         AND NOT EXISTS (SELECT 1 FROM dubbings d WHERE d.media_type='movie' AND d.media_id=a.owner
                         AND klm_dub_key(d.name)=a.name_key)""")
-    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS season_dubbings_display AS
+    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS season_dubbings_visible AS
         SELECT id,show_id,season_number,name,position,dubbing_type,'manual' AS source FROM season_dubbings
+        WHERE NOT klm_dub_excluded(name)
         UNION ALL
-        SELECT -a.id,a.owner,a.season,a.name,1000,NULL,'file' FROM audio_import_names a WHERE a.kind='series'
+        SELECT -a.id,a.owner,a.season,a.name,1000,NULL,'file' FROM audio_import_names a
+        WHERE a.kind='series' AND NOT klm_dub_excluded(a.name)
         AND NOT EXISTS (SELECT 1 FROM season_dubbings d WHERE d.show_id=a.owner AND d.season_number=a.season
                         AND klm_dub_key(d.name)=a.name_key)""")
 
 
 def mark_interrupted():
     with sqlite_engine.begin() as connection:
-        connection.execute(text("""UPDATE audio_scan_jobs SET status='stopped'
+        connection.execute(text("""UPDATE audio_scan_jobs SET status='stopped', finished_at=COALESCE(finished_at,CURRENT_TIMESTAMP)
             WHERE status IN ('scanning','stopping','applying')"""))
 
 
@@ -116,6 +155,7 @@ def scan_sources(connection, rows):
     combined = kodi_folders(rows)
     mounted = sources()
     saved = [dict(row) for row in connection.execute(text("SELECT * FROM audio_user_folders ORDER BY rowid")).mappings()]
+    hidden = set(connection.execute(text("SELECT prefix FROM audio_hidden_folders")).scalars())
     imported_hosts = {address[0] for item in saved if item["origin"] == "xml"
                       if (address := lan_path(item["prefix"]))}
     for key, item in list(combined.items()):
@@ -134,19 +174,33 @@ def scan_sources(connection, rows):
             directory = backing_directory(item.prefix, mounted)
             if directory and directory.is_dir():
                 combined[key] = Source(item.id, item.title, item.prefix, directory, item.origin)
-    return sorted(combined.values(), key=lambda item: (not item.available, item.directory is None, -len(item.prefix)))
+    return sorted((item for item in combined.values() if item.prefix not in hidden),
+                  key=lambda item: (not item.available, item.directory is None, -len(item.prefix)))
 
 
 def folders():
     with sqlite_engine.connect() as connection:
         rows = catalog(connection)
         configured = scan_sources(connection, rows)
+        history = dict(connection.execute(text("SELECT prefix,finished_at FROM audio_scan_folder_history")).all())
+        legacy = dict(connection.execute(text("""SELECT f.value,MAX(j.created_at)
+            FROM audio_scan_jobs j, json_each(j.folders) f
+            WHERE j.finished_at IS NULL AND j.status IN ('ready','applied')
+            GROUP BY f.value""")).all())
     paths = [(row["kind"], clean_path(row["path"])) for row in rows]
-    return [{"id": item.id, "title": item.title, "path": display_path(item.prefix),
-             "available": item.available, "origin": item.origin,
-             "movies": sum(kind == "movies" and path.startswith(item.prefix) for kind, path in paths),
-             "episodes": sum(kind == "series" and path.startswith(item.prefix) for kind, path in paths)}
-            for item in configured]
+    items = []
+    for item in configured:
+        movies = episodes = 0
+        for kind, path in paths:
+            if source_contains(path, item.prefix):
+                movies += kind == "movies"
+                episodes += kind == "series"
+        content_kind = "mixed" if movies and episodes else "movies" if movies else "series" if episodes else None
+        items.append({"id": item.id, "title": item.title, "path": display_path(item.prefix),
+                      "available": item.available, "origin": item.origin, "content_kind": content_kind,
+                      "last_scan_at": history.get(item.prefix) or legacy.get(item.id),
+                      "movies": movies, "episodes": episodes})
+    return sorted(items, key=lambda item: item["last_scan_at"] or "", reverse=True)
 
 
 def validate_folder(address, known_hosts, mounted):
@@ -197,6 +251,7 @@ def save_folder(address, title=None, folder_id=None):
             ON CONFLICT(id) DO UPDATE SET title=excluded.title,prefix=excluded.prefix,origin=excluded.origin"""),
                            {"id": key, "title": (title or "").strip() or Path(prefix.rstrip("/")).name,
                             "prefix": prefix, "origin": origin})
+        connection.execute(text("DELETE FROM audio_hidden_folders WHERE prefix=:prefix"), {"prefix": prefix})
         return key
 
 
@@ -235,6 +290,7 @@ def import_folders(payload):
                 connection.execute(text("""INSERT INTO audio_user_folders(id,title,prefix,origin)
                     VALUES(:id,:title,:prefix,'xml')"""),
                                    {"id": key, "title": title or Path(prefix.rstrip("/")).name, "prefix": prefix})
+                connection.execute(text("DELETE FROM audio_hidden_folders WHERE prefix=:prefix"), {"prefix": prefix})
                 ids.add(key)
                 prefixes.add(prefix)
                 added += 1
@@ -243,23 +299,53 @@ def import_folders(payload):
 
 def remove_folder(folder_id):
     with sqlite_engine.begin() as connection:
-        result = connection.execute(text("DELETE FROM audio_user_folders WHERE id=:id"), {"id": folder_id})
-        return bool(result.rowcount)
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        rows = catalog(connection)
+        current = next((item for item in scan_sources(connection, rows) if item.id == folder_id), None)
+        if current is None:
+            return False
+        connection.execute(text("DELETE FROM audio_user_folders WHERE id=:id"), {"id": folder_id})
+        # If an auto-detected folder was narrowed by editing it, hide its original path too.
+        generated = kodi_folders(rows).get(folder_id)
+        mounted = (item.prefix for item in sources() if item.id == folder_id)
+        prefixes = {current.prefix, *mounted}
+        if generated:
+            prefixes.add(generated.prefix)
+        connection.execute(text("INSERT OR IGNORE INTO audio_hidden_folders(prefix) VALUES(:prefix)"),
+                           [{"prefix": prefix} for prefix in prefixes])
+        return True
 
 
 def read_job(connection, job_id=None):
-    query = "WHERE id=:id" if job_id else "ORDER BY rowid DESC LIMIT 1"
+    query = ("WHERE id=:id" if job_id else
+             "ORDER BY CASE WHEN status IN ('scanning','stopping','applying') THEN 0 ELSE 1 END,rowid DESC LIMIT 1")
     row = connection.execute(text(f"SELECT * FROM audio_scan_jobs {query}"), {"id": job_id}).mappings().first()
     if not row:
         return None
     result = dict(row)
     result["folders"] = json.loads(row["folders"])
     result["summary"] = json.loads(row["summary"]) if row["summary"] else None
+    ended = row["finished_at"]
+    start = datetime.fromisoformat(row["created_at"]).replace(tzinfo=timezone.utc)
+    if ended or row["status"] in {"scanning", "stopping"}:
+        stop_time = datetime.fromisoformat(ended).replace(tzinfo=timezone.utc) if ended else datetime.now(timezone.utc)
+        result["elapsed_seconds"] = max(0, int((stop_time - start).total_seconds()))
+    else:
+        result["elapsed_seconds"] = None
     result.update(connection.execute(text("""SELECT COUNT(*) processed,COALESCE(SUM(reused),0) cached,
         COUNT(CASE WHEN code<>'ok' THEN 1 END) warnings,
         COALESCE(SUM(json_array_length(tracks)),0) tracks,
         COUNT(CASE WHEN reused=0 AND stamp IS NOT NULL THEN 1 END) probed
         FROM audio_scan_results WHERE job=:job"""), {"job": row["id"]}).mappings().one())
+    result["folder_progress"] = [dict(scope, path=display_path(scope["path"])) for scope in connection.execute(text("""SELECT run.folder AS id,run.prefix AS path,
+        run.total, COALESCE(counts.processed,0) processed, COALESCE(counts.warnings,0) warnings,
+        COALESCE(counts.probed,0) probed, COALESCE(counts.cached,0) cached, COALESCE(counts.tracks,0) tracks
+        FROM audio_scan_folder_runs run LEFT JOIN (
+            SELECT f.value folder, COUNT(*) processed, COUNT(CASE WHEN r.code<>'ok' THEN 1 END) warnings,
+                COUNT(CASE WHEN r.reused=0 AND r.stamp IS NOT NULL THEN 1 END) probed,
+                SUM(r.reused) cached, SUM(json_array_length(r.tracks)) tracks
+            FROM audio_scan_results r, json_each(r.folders) f WHERE r.job=:job GROUP BY f.value
+        ) counts ON counts.folder=run.folder WHERE run.job=:job"""), {"job": row["id"]}).mappings()]
     with file_lock:
         result["current"] = list(current_files.get(row["id"], {}).values())
     return result
@@ -270,18 +356,69 @@ def job(job_id=None):
         return read_job(connection, job_id)
 
 
-def recent_jobs():
+def recent_jobs(folder_id=None):
     with sqlite_engine.connect() as connection:
-        return [dict(row) for row in connection.execute(text(
-            "SELECT id,status,total,created_at FROM audio_scan_jobs ORDER BY rowid DESC LIMIT 10"
-        )).mappings()]
+        source = None
+        if folder_id:
+            source = next((item for item in scan_sources(connection, catalog(connection)) if item.id == folder_id), None)
+            if source is None:
+                return []
+        scoped_jobs = """SELECT j.id,j.status,j.total,j.created_at FROM audio_scan_jobs j
+            WHERE (:folder IS NULL OR (
+                EXISTS (SELECT 1 FROM json_each(j.folders) WHERE value=:folder)
+                AND NOT EXISTS (SELECT 1 FROM audio_scan_folder_runs r
+                                WHERE r.job=j.id AND r.folder=:folder AND r.prefix<>:prefix)
+            ))"""
+        params = {"folder": folder_id, "prefix": source.prefix if source else None}
+        recent = [dict(row) for row in connection.execute(text(
+            scoped_jobs + " ORDER BY j.rowid DESC LIMIT 10"), params).mappings()]
+        if source:
+            candidates = connection.execute(text(scoped_jobs + """
+                AND j.status IN ('ready','stopped') AND j.pending IS NOT 0 ORDER BY j.rowid DESC"""), params).mappings()
+            pending = next((dict(row) for row in candidates if has_pending_changes(connection, row["id"])), None)
+            if pending:
+                match = next((row for row in recent if row["id"] == pending["id"]), None)
+                if match is None:
+                    recent.append(dict(pending, pending=True))
+                else:
+                    match["pending"] = True
+        return recent
+
+
+def history_page(page):
+    with sqlite_engine.connect() as connection:
+        total = connection.scalar(text("SELECT COUNT(*) FROM audio_scan_jobs"))
+        jobs = [dict(row) for row in connection.execute(text("""SELECT id,status,total,folders,created_at,finished_at
+            FROM audio_scan_jobs ORDER BY rowid DESC LIMIT 20 OFFSET :offset"""),
+                                                        {"offset": (page - 1) * 20}).mappings()]
+        scopes = defaultdict(dict)
+        for row in connection.execute(text("""SELECT job,folder,prefix FROM audio_scan_folder_runs
+            WHERE job IN (SELECT value FROM json_each(:ids))"""),
+                                      {"ids": json.dumps([job["id"] for job in jobs])}).mappings():
+            scopes[row["job"]][row["folder"]] = display_path(row["prefix"])
+        for job in jobs:
+            job["folders"] = [{"id": folder, "path": scopes[job["id"]].get(folder)}
+                              for folder in json.loads(job["folders"])]
+    return {"items": jobs, "total": total, "per_page": 20}
 
 
 def update(job_id, status, *, summary=None, error=None):
     with sqlite_engine.begin() as connection:
-        connection.execute(text("UPDATE audio_scan_jobs SET status=:status,summary=:summary,error=:error WHERE id=:id"),
+        connection.execute(text("""UPDATE audio_scan_jobs SET status=:status,summary=:summary,error=:error,
+            finished_at=CASE WHEN :status IN ('ready','stopped','failed') THEN COALESCE(finished_at,CURRENT_TIMESTAMP)
+                             ELSE finished_at END WHERE id=:id"""),
                            {"id": job_id, "status": status, "summary": json.dumps(summary) if summary is not None else None,
                             "error": error})
+        if status in {"ready", "stopped"} and error is None:
+            connection.execute(text("UPDATE audio_scan_jobs SET pending=:pending WHERE id=:id"),
+                               {"pending": has_pending_changes(connection, job_id), "id": job_id})
+            connection.execute(text("""INSERT INTO audio_scan_folder_history(prefix,finished_at)
+                SELECT r.prefix,j.finished_at FROM audio_scan_folder_runs r
+                JOIN audio_scan_jobs j ON j.id=r.job WHERE r.job=:id AND EXISTS (
+                    SELECT 1 FROM audio_scan_results s, json_each(s.folders) f
+                    WHERE s.job=r.job AND f.value=r.folder
+                )
+                ON CONFLICT(prefix) DO UPDATE SET finished_at=MAX(finished_at,excluded.finished_at)"""), {"id": job_id})
 
 
 def start(folder_ids, kind, force=False, file_id=None):
@@ -293,15 +430,19 @@ def start(folder_ids, kind, force=False, file_id=None):
         with sqlite_engine.connect() as connection:
             all_rows = catalog(connection)
             configured = scan_sources(connection, all_rows)
-        prefixes = [source.prefix for source in configured if source.id in folder_ids]
-        if len(prefixes) != len(set(folder_ids)) or not prefixes:
-            raise ProbeError("choose_folders")
-        if any(not source.available for source in configured if source.id in folder_ids):
+        chosen = [source for source in configured if source.id in folder_ids]
+        if not chosen or len(chosen) != len(set(folder_ids)) or any(not source.available for source in chosen):
             raise ProbeError("choose_folders")
         rows = [row for row in all_rows if kind == "all" or row["kind"] == kind]
-        selected = [row for row in rows if any(clean_path(row["path"]).startswith(prefix) for prefix in prefixes)]
-        selected_groups = {group(row) for row in selected}
-        selected.extend(row for row in rows if not row["path"] and group(row) in selected_groups)
+        selected, groups = [], defaultdict(set)
+        for row in rows:
+            path = clean_path(row["path"])
+            matches = [source.id for source in chosen if source_contains(path, source.prefix)]
+            if matches:
+                selected.append(dict(row, folders=matches))
+                groups[group(row)].update(matches)
+        selected.extend(dict(row, folders=sorted(groups[group(row)]))
+                        for row in rows if not row["path"] and group(row) in groups)
         if file_id is not None:
             selected = [row for row in selected if row["file_id"] == file_id and row["kind"] == kind]
             if not selected:
@@ -310,9 +451,13 @@ def start(folder_ids, kind, force=False, file_id=None):
         with sqlite_engine.begin() as connection:
             connection.execute(text("INSERT INTO audio_scan_jobs(id,status,folders,kind,total) VALUES(:id,'scanning',:folders,:kind,:total)"),
                                {"id": job_id, "folders": json.dumps(folder_ids), "kind": kind, "total": len(selected)})
-            connection.execute(text("""DELETE FROM audio_scan_results WHERE job IN
-                (SELECT id FROM audio_scan_jobs ORDER BY rowid DESC LIMIT -1 OFFSET 10)"""))
-            connection.execute(text("DELETE FROM audio_scan_jobs WHERE id IN (SELECT id FROM audio_scan_jobs ORDER BY rowid DESC LIMIT -1 OFFSET 10)"))
+            totals = defaultdict(int)
+            for row in selected:
+                for folder in row["folders"]:
+                    totals[folder] += 1
+            connection.execute(text("""INSERT INTO audio_scan_folder_runs(job,folder,prefix,total)
+                VALUES (:job,:folder,:prefix,:total)"""),
+                [{"job":job_id,"folder":source.id,"prefix":source.prefix,"total":totals[source.id]} for source in chosen])
         stop_event = Event()
         Thread(target=run, args=(job_id, selected, configured, force, stop_event), daemon=True).start()
         return job(job_id)
@@ -331,7 +476,8 @@ def stamp_for(media):
     return signature([PROBE_REVISION, media.fingerprint])
 
 
-def inspect(raw_path, configured, cache, force, event):
+def inspect(job_id, row, configured, cache, force, event):
+    raw_path = row["path"]
     media = None
     stamp = None
     try:
@@ -345,28 +491,57 @@ def inspect(raw_path, configured, cache, force, event):
         key = media.cache_key
         prior = cache.get(key)
         reused = not force and prior is not None and prior["stamp"] == stamp
-        tracks = json.loads(prior["tracks"]) if reused else probe(media, event)
-        if not reused and input_for(raw_path, source).fingerprint != media.fingerprint:
-            raise ProbeError("changed")
-        code = "ok" if tracks and all(track["name"] for track in tracks) else ("unnamed" if tracks else "no_audio")
-        return code, tracks, stamp, bool(reused), key
+        raw_tracks = json.loads(prior["tracks"]) if reused else []
+        if reused and prior["metadata_revision"] < TRACK_METADATA_REVISION:
+            reused = all(track["name"] for track in dubbed_tracks(raw_tracks))
+        if not reused:
+            with file_lock:
+                current_files.setdefault(job_id, {})[raw_path] = {
+                    "title": row["title"], "season": row["season"], "episode": row["episode"], "folders": row["folders"]}
+            try:
+                raw_tracks = probe(media, event)
+                if input_for(raw_path, source).fingerprint != media.fingerprint:
+                    raise ProbeError("changed")
+            finally:
+                with file_lock:
+                    del current_files[job_id][raw_path]
+                    if not current_files[job_id]:
+                        del current_files[job_id]
+        tracks = dubbed_tracks(raw_tracks)
+        code = "ok" if raw_tracks and all(track["name"] for track in tracks) else ("unnamed" if tracks else "no_audio")
+        return code, tracks, stamp, bool(reused), key, raw_tracks
     except ProbeError as error:
         if error.code == "stopped":
             return None
-        return error.code, [], stamp, False, None
+        return error.code, [], stamp, False, None, []
 
 
-def inspect_current(job_id, row, configured, cache, force, event):
-    with file_lock:
-        current_files.setdefault(job_id, {})[row["path"]] = {
-            "title": row["title"], "season": row["season"], "episode": row["episode"]}
-    try:
-        return inspect(row["path"], configured, cache, force, event)
-    finally:
-        with file_lock:
-            del current_files[job_id][row["path"]]
-            if not current_files[job_id]:
-                del current_files[job_id]
+def inspect_current(job_id, row, configured, cache, force, event, slots):
+    with slots:
+        if event.is_set():
+            return None
+        return inspect(job_id, row, configured, cache, force, event)
+
+
+def disk_order(rows, configured):
+    pending = defaultdict(deque)
+    keys = {}
+    for row in rows:
+        raw_path = row["path"]
+        if raw_path not in keys:
+            source = source_for(raw_path, configured)
+            remote = lan_path(source.prefix) if source else None
+            volume = remote[1].split("/")[1].casefold() if remote else ""
+            keys[raw_path] = (remote[0], volume if re.fullmatch(r"volume\d+", volume) else "") if remote else ("mounted", "")
+        pending[keys[raw_path]].append(row)
+    active_disks = deque(pending)
+    scheduled = []
+    while active_disks:
+        disk = active_disks.popleft()
+        scheduled.append(pending[disk].popleft())
+        if pending[disk]:
+            active_disks.append(disk)
+    return scheduled, keys, {disk: BoundedSemaphore(2) for disk in pending}
 
 
 def run(job_id, rows, configured, force, event):
@@ -374,13 +549,15 @@ def run(job_id, rows, configured, force, event):
         with sqlite_engine.connect() as connection:
             cache = {row["path"]: dict(row) for row in connection.execute(text("SELECT * FROM audio_probe_cache")).mappings()}
         done = {}
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        rows, disk_keys, disk_slots = disk_order(rows, configured)
+        with ThreadPoolExecutor(max_workers=4) as pool:
             for offset in range(0, len(rows), BATCH_SIZE):
                 if event.is_set():
                     break
                 batch = rows[offset:offset + BATCH_SIZE]
                 unique = {row["path"]: row for row in batch if row["path"] not in done}
-                futures = {path: pool.submit(inspect_current, job_id, row, configured, cache, force, event)
+                futures = {path: pool.submit(inspect_current, job_id, row, configured, cache, force, event,
+                                             disk_slots[disk_keys[path]])
                            for path, row in unique.items()}
                 results, saves = [], []
                 for row in batch:
@@ -391,20 +568,24 @@ def run(job_id, rows, configured, force, event):
                     result = done[path]
                     if result is None:
                         continue
-                    code, tracks, stamp, reused, cache_key = result
+                    code, tracks, stamp, reused, cache_key, raw_tracks = result
                     encoded = json.dumps(tracks, ensure_ascii=False)
                     results.append(dict(row, job=job_id, code=code, tracks=encoded, stamp=stamp,
+                                        folders=json.dumps(row["folders"]),
                                         reused=int(bool(cache_key) and (reused or previous))))
                     if cache_key and not (reused or previous):
-                        saves.append({"path": cache_key, "stamp": stamp, "tracks": encoded})
+                        saves.append({"path": cache_key, "stamp": stamp, "tracks": json.dumps(raw_tracks, ensure_ascii=False),
+                                      "metadata_revision": TRACK_METADATA_REVISION})
                 with sqlite_engine.begin() as connection:
                     if results:
                         connection.execute(text("""INSERT INTO audio_scan_results
-                            (job,kind,file_id,owner,season,episode,title,path,code,tracks,stamp,reused)
-                            VALUES (:job,:kind,:file_id,:owner,:season,:episode,:title,:path,:code,:tracks,:stamp,:reused)"""), results)
+                            (job,kind,file_id,owner,season,episode,title,path,code,tracks,stamp,reused,folders)
+                            VALUES (:job,:kind,:file_id,:owner,:season,:episode,:title,:path,:code,:tracks,:stamp,:reused,:folders)"""), results)
                     if saves:
-                        connection.execute(text("""INSERT INTO audio_probe_cache(path,stamp,tracks) VALUES(:path,:stamp,:tracks)
-                            ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,tracks=excluded.tracks,updated_at=CURRENT_TIMESTAMP"""), saves)
+                        connection.execute(text("""INSERT INTO audio_probe_cache(path,stamp,tracks,metadata_revision)
+                            VALUES(:path,:stamp,:tracks,:metadata_revision) ON CONFLICT(path) DO UPDATE SET
+                            stamp=excluded.stamp, tracks=excluded.tracks, metadata_revision=excluded.metadata_revision,
+                            updated_at=CURRENT_TIMESTAMP"""), saves)
         with gate:
             update(job_id, "stopped" if event.is_set() else "ready")
     except Exception:
@@ -417,7 +598,9 @@ def evidence(connection, job_id):
     found = defaultdict(list)
     for row in connection.execute(text("SELECT * FROM audio_scan_results WHERE job=:job ORDER BY episode,file_id"),
                                   {"job": job_id}).mappings():
-        found[group(row)].append(dict(row, tracks=json.loads(row["tracks"])))
+        tracks = dubbed_tracks(json.loads(row["tracks"]))
+        code = "ok" if row["code"] == "unnamed" and all(track["name"] for track in tracks) else row["code"]
+        found[group(row)].append(dict(row, tracks=tracks, code=code))
     return found
 
 
@@ -427,12 +610,15 @@ def differences(connection, found):
         if group(row) in found:
             active[group(row)][row["file_id"]] = row["path"]
     imported = defaultdict(dict)
-    for row in connection.execute(text("SELECT * FROM audio_import_names")).mappings():
+    for row in connection.execute(text("SELECT * FROM audio_import_names WHERE NOT klm_dub_excluded(name)")).mappings():
         imported[group(row)][row["name_key"]] = row["name"]
     manual = defaultdict(dict)
-    for row in connection.execute(text("""SELECT 'movies' kind,media_id owner,-1 season,name FROM dubbings WHERE media_type='movie'
-        UNION ALL SELECT 'series',show_id,season_number,name FROM season_dubbings""")).mappings():
+    for row in connection.execute(text("""SELECT 'movies' kind,media_id owner,-1 season,name FROM dubbings
+        WHERE media_type='movie' AND NOT klm_dub_excluded(name)
+        UNION ALL SELECT 'series',show_id,season_number,name FROM season_dubbings WHERE NOT klm_dub_excluded(name)""")).mappings():
         manual[group(row)][name_key(row["name"])] = row["name"]
+    applied_stamps = {(row["kind"], row["file_id"]): (row["path"], row["stamp"])
+                      for row in connection.execute(text("SELECT * FROM audio_applied_file_stamps")).mappings()}
     groups = []
     for key, rows in found.items():
         kind, owner, season = key
@@ -451,41 +637,85 @@ def differences(connection, found):
         after_view = manual[key] | {k: name for k, name in after.items() if k not in manual[key]}
         added = [name for k, name in after_view.items() if k not in before_view]
         removed = [name for k, name in before_view.items() if k not in after_view]
+        comparison = bool(imported[key] and (added or removed) and any(
+            (prior := applied_stamps.get((kind, row["file_id"]))) is not None
+            and prior != (row["path"], row["stamp"])
+            for row in current if row["code"] in {"ok", "unnamed"} and row["stamp"]
+        ))
         groups.append({"kind": kind, "owner": owner, "season": season, "title": current[0]["title"],
                        "reliable": reliable, "total": len(active[key]), "checked": len(current),
                        "before": list(before_view.values()), "after": list(after_view.values()),
                        "added": added, "removed": removed, "next": after,
-                       "changes": after != imported[key],
+                       "changes": after != imported[key], "comparison": comparison,
                        "coverage": [{"name": after_view[k], "files": n} for k, n in coverage.items()]})
     return groups
 
 
-def report(job_id, page, warnings=False):
+def has_pending_changes(connection, job_id):
+    found = evidence(connection, job_id)
+    return bool(found) and any(row["changes"] for row in differences(connection, found))
+
+
+def in_report_folder(row, folder_id, legacy_prefix):
+    return (not folder_id or folder_id in json.loads(row["folders"])
+            or bool(legacy_prefix and source_contains(clean_path(row["path"]), legacy_prefix)))
+
+
+def report(job_id, page, warnings=False, folder_id=None, *, review=False):
     with sqlite_engine.connect() as connection:
         current = read_job(connection, job_id)
-        if not current:
+        if not current or (folder_id and folder_id not in current["folders"]):
             return None
+        legacy_prefix = None
+        if folder_id and not current["folder_progress"]:
+            sources_in_use = scan_sources(connection, catalog(connection))
+            legacy_prefix = next((source.prefix for source in sources_in_use if source.id == folder_id), None)
         offset = (page - 1) * 30
         if warnings:
-            rows = connection.execute(text("""SELECT kind,file_id,owner,season,episode,title,path,code,tracks FROM audio_scan_results
-                WHERE job=:job AND code<>'ok' ORDER BY title,season,episode LIMIT 30 OFFSET :offset"""),
-                                      {"job": job_id, "offset": offset}).mappings()
-            return {"total": current["warnings"], "items": [dict(row, path=display_path(row["path"]),
-                                                                 tracks=json.loads(row["tracks"])) for row in rows]}
+            rows = connection.execute(text("""SELECT kind,file_id,owner,season,episode,title,path,code,tracks,folders
+                FROM audio_scan_results WHERE job=:job AND code<>'ok' ORDER BY title,season,episode"""),
+                                      {"job": job_id}).mappings()
+            items = []
+            total = 0
+            for row in rows:
+                if not in_report_folder(row, folder_id, legacy_prefix):
+                    continue
+                tracks = dubbed_tracks(json.loads(row["tracks"]))
+                if row["code"] == "unnamed" and all(track["name"] for track in tracks):
+                    continue
+                if offset <= total < offset + 30:
+                    item = dict(row, path=display_path(row["path"]), tracks=tracks, folders=json.loads(row["folders"]))
+                    items.append(item)
+                total += 1
+            return {"total": total, "items": items}
         if current["status"] == "applied":
-            groups = current["summary"]["groups"]
+            groups = [public_diff(row) for row in current["summary"]["groups"]]
+            for row in groups:
+                row["changes"] = bool(row["added"] or row["removed"] or row["before"] != row["after"])
         else:
             groups = differences(connection, evidence(connection, job_id))
-        groups = [row for row in groups if row["changes"] or not row["reliable"]]
+        if folder_id:
+            scoped = {group(row) for row in connection.execute(text(
+                "SELECT kind,owner,season,path,folders FROM audio_scan_results WHERE job=:job"
+            ), {"job": job_id}).mappings() if in_report_folder(row, folder_id, legacy_prefix)}
+            groups = [row for row in groups if group(row) in scoped]
         groups.sort(key=lambda row: (row["title"].casefold(), row["season"]))
+        changes = [row for row in groups if row["changes"] or not row["reliable"]]
+        if not review:
+            groups = changes
         return {"total": len(groups), "changed": sum(row["changes"] for row in groups),
                 "partial": any(not row["reliable"] for row in groups),
-                "revision": signature(groups),
+                "revision": signature(changes),
                 "items": [public_diff(row) for row in groups[offset:offset + 30]]}
 
 
 def public_diff(row):
-    return {key: value for key, value in row.items() if key != "next"}
+    result = {key: value for key, value in row.items() if key != "next"}
+    result.setdefault("comparison", False)
+    for key in ("before", "after", "added", "removed"):
+        result[key] = [name for name in row[key] if not excluded_dubbing_name(name)]
+    result["coverage"] = [entry for entry in row["coverage"] if not excluded_dubbing_name(entry["name"])]
+    return result
 
 
 def apply(job_id, skip_warnings, revision):
@@ -497,7 +727,8 @@ def apply(job_id, skip_warnings, revision):
             return current
         if current["status"] not in {"ready", "stopped"}:
             raise ProbeError("not_ready")
-        if (current["warnings"] or current["processed"] < current["total"]) and not skip_warnings:
+        if not skip_warnings and (current["processed"] < current["total"]
+                                  or (current["warnings"] and report(job_id, 1, warnings=True)["total"])):
             raise ProbeError("confirm_partial")
         latest = job()
         if latest["status"] in ACTIVE:
@@ -524,7 +755,7 @@ def save(job_id, previous_status, skip_warnings, revision):
             if not change["changes"]:
                 continue
             for row in found[group(change)]:
-                if not row["tracks"]:
+                if not row["tracks"] and row["code"] != "ok":
                     continue
                 path = row["path"]
                 mapped = source_for(path, configured)
@@ -540,12 +771,13 @@ def save(job_id, previous_status, skip_warnings, revision):
             changes = differences(connection, found)
             if changes != preview:
                 raise ProbeError("stale_report")
+            current_paths = {(row["kind"], row["file_id"]): row["path"] for row in catalog(connection)}
             for row in changes:
                 if not row["changes"]:
                     continue
                 params = {"kind": row["kind"], "owner": row["owner"], "season": row["season"]}
                 existing = connection.execute(text("""SELECT name_key FROM audio_import_names
-                    WHERE kind=:kind AND owner=:owner AND season=:season"""), params).scalars()
+                    WHERE kind=:kind AND owner=:owner AND season=:season AND NOT klm_dub_excluded(name)"""), params).scalars()
                 removed = [dict(params, name_key=key) for key in existing if key not in row["next"]]
                 if removed:
                     connection.execute(text("""DELETE FROM audio_import_names
@@ -554,13 +786,20 @@ def save(job_id, previous_status, skip_warnings, revision):
                     connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key)
                         VALUES(:kind,:owner,:season,:name,:name_key) ON CONFLICT(kind,owner,season,name_key) DO NOTHING"""),
                                        [dict(params, name=value, name_key=key) for key, value in row["next"].items()])
+                verified = [file for file in found[group(row)] if file["stamp"] and file["code"] in {"ok", "unnamed"}
+                            and stamps.get(file["path"]) == file["stamp"]
+                            and current_paths.get((file["kind"], file["file_id"])) == file["path"]]
+                if verified:
+                    connection.execute(text("""INSERT INTO audio_applied_file_stamps(kind,file_id,path,stamp)
+                        VALUES(:kind,:file_id,:path,:stamp) ON CONFLICT(kind,file_id)
+                        DO UPDATE SET path=excluded.path,stamp=excluded.stamp"""), verified)
             visible = [row for row in changes if row["added"] or row["removed"]]
             summary = {"movies": sum(row["kind"] == "movies" for row in visible),
                        "shows": len({row["owner"] for row in visible if row["kind"] == "series"}),
                        "seasons": sum(row["kind"] == "series" for row in visible),
                        "added": sum(len(row["added"]) for row in visible), "removed": sum(len(row["removed"]) for row in visible),
-                       "groups": [public_diff(row) for row in changes if row["changes"] or not row["reliable"]]}
-            connection.execute(text("UPDATE audio_scan_jobs SET status='applied',summary=:summary WHERE id=:id"),
+                       "groups": [public_diff(row) for row in changes]}
+            connection.execute(text("UPDATE audio_scan_jobs SET status='applied',pending=0,summary=:summary WHERE id=:id"),
                                {"id": job_id, "summary": json.dumps(summary, ensure_ascii=False)})
     except ProbeError as error:
         update(job_id, previous_status, error=error.code)

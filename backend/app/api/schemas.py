@@ -80,6 +80,7 @@ class Dubbing(StoredRecord):
     media_type: Literal["movie", "episode"]
     media_id: int
     name: str
+    dubbing_type: str | None = None
     source: Literal["manual", "file"] = "manual"
 
 

@@ -176,6 +176,7 @@ def collection_expected_count(collection_id:int, payload:CollectionExpectedCount
 
 class DubbingInput(BaseModel):
     name:str=Field(min_length=1,max_length=200)
+    dubbing_type:str|None=None
 
 def check_media(media_type):
     if media_type not in ('movie','episode'):raise HTTPException(400,'Unsupported media type')
@@ -198,6 +199,26 @@ class SeasonDubbingsInput(BaseModel):
     names:list[str]|None=None  # Compatibility with earlier clients
 
 
+class DubbingOrderInput(BaseModel):
+    ids: list[int] = Field(min_length=2)
+
+
+@router.put('/dubbings/shows/{show_id}/seasons/{season_number}/order', response_model=schemas.Items[schemas.SeasonDubbing])
+def reorder_season_dubbings(show_id: int, season_number: int, data: DubbingOrderInput):
+    try:
+        return {"items": catalog_v4.reorder_dubbings(show_id, data.ids, season_number)}
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.put('/dubbings/movie/{media_id}/order', response_model=schemas.Items[schemas.Dubbing])
+def reorder_movie_dubbings(media_id: int, data: DubbingOrderInput):
+    try:
+        return {"items": catalog_v4.reorder_dubbings(media_id, data.ids)}
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
 @router.get('/dubbings/shows/{show_id}/seasons', response_model=schemas.Items[schemas.SeasonDubbing], response_model_exclude_unset=True)
 def get_season_dubbings(show_id:int):
     return {'items':catalog_v4.season_dubbings_for_show(show_id)}
@@ -218,12 +239,12 @@ def get_dubbings(media_type:str,media_id:int):
 @router.post('/dubbings/{media_type}/{media_id}', response_model=schemas.Items[schemas.Dubbing], response_model_exclude_unset=True)
 def create_dubbing(media_type:str,media_id:int,data:DubbingInput):
     check_media(media_type)
-    try:return {'items':catalog_v4.add_dubbing(media_type,media_id,data.name)}
+    try:return {'items':catalog_v4.add_dubbing(media_type,media_id,data.name,data.dubbing_type)}
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 @router.put('/dubbings/{dubbing_id}')
 def edit_dubbing(dubbing_id:int,data:DubbingInput):
-    try:catalog_v4.update_dubbing(dubbing_id,data.name);return {'ok':True}
+    try:catalog_v4.update_dubbing(dubbing_id,data.name,data.dubbing_type,set_type='dubbing_type' in data.model_fields_set);return {'ok':True}
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 @router.delete('/dubbings/{dubbing_id}')

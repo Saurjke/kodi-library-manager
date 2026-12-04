@@ -1,5 +1,6 @@
-from threading import Event
+from threading import Event, Lock
 from time import monotonic, sleep
+from urllib.parse import quote
 
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -58,6 +59,17 @@ def run_scan(folder_id, kind="all", force=False):
     return wait_job(started["id"], "ready")
 
 
+def test_series_dubbing_badge_indicates_a_season_with_more_dubs(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO episodes_local(id,show_id,season_number,number) VALUES (23,20,2,1)"
+        ))
+    show = catalog_v4.list_shows()["items"][0]
+    assert show["dubbing_label"] == "0+"
+    assert show["dubbing_count"] == 0
+
+
 def apply_scan(value, skip=False):
     report = audio_scan.report(value["id"], 1)
     audio_scan.apply(value["id"], skip, report["revision"])
@@ -79,6 +91,7 @@ def test_audio_scan_uses_cache_and_only_rechecks_changed_file(library, monkeypat
     report = audio_scan.report(first["id"], 1)
     season = next(row for row in report["items"] if row["kind"] == "series")
     assert season["before"] == ["Manual series"]
+    assert not season["comparison"]
     assert set(season["added"]) == {"Series one", "Series two"}
     assert {item["files"] for item in season["coverage"]} == {1}
     applied = apply_scan(first)
@@ -94,6 +107,7 @@ def test_audio_scan_uses_cache_and_only_rechecks_changed_file(library, monkeypat
     changed = run_scan(source_id)
     assert changed["cached"] == 2 and calls == ["movie.mkv"]
     difference = audio_scan.report(changed["id"], 1)["items"][0]
+    assert difference["comparison"]
     assert difference["removed"] == ["movie.mkv"] and difference["added"] == ["Replacement Studio"]
     apply_scan(changed)
     assert {row["name"]: row["source"] for row in catalog_v4.dubbings_for("movie", 10)} == {
@@ -106,7 +120,8 @@ def test_incomplete_season_adds_names_without_erasing_previous_results(library, 
     monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track(media.path.stem)])
     apply_scan(run_scan(source_id, "series"))
     (folder / "two.mkv").unlink()
-    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Added dub"), track(None)])
+    monkeypatch.setattr(audio_scan, "probe",
+                        lambda media, stop: [track("Added dub"), dict(track(None), language="und")])
     scan = run_scan(source_id, "series", force=True)
     assert scan["warnings"] == 2
     report = audio_scan.report(scan["id"], 1)
@@ -122,6 +137,46 @@ def test_incomplete_season_adds_names_without_erasing_previous_results(library, 
     assert len(matching) == 1 and matching[0]["source"] == "manual"
 
 
+def test_russian_metadata_without_studio_is_reported_and_imported(library, monkeypatch):
+    _, _, source_id = library
+
+    def fake_probe(media, stop):
+        tags = {"title": "Russian (audio 1)"} if media.path.name == "one.mkv" else {"language": "ru-RU"}
+        return [audio_probe.audio_track({"index": 0, "tags": tags}), dict(track(None), index=1, language="eng")]
+
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    scan = run_scan(source_id, "series")
+    assert scan["warnings"] == 0
+    result = audio_scan.report(scan["id"], 1)["items"][0]
+    assert not result["comparison"] and result["reliable"]
+    assert result["added"] == ["Русская дорожка"]
+    assert result["coverage"] == [{"name": "Русская дорожка", "files": 2}]
+    assert audio_scan.report(scan["id"], 1, warnings=True)["total"] == 0
+    apply_scan(scan)
+    assert {row["name"] for row in catalog_v4.season_dubbings_for_show(20)} == {"Manual series", "Русская дорожка"}
+
+
+def test_legacy_cache_rechecks_only_tracks_with_lost_metadata(library, monkeypatch):
+    engine, _, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [
+        track("Named studio") if media.path.name == "one.mkv" else dict(track(None), language="und")
+    ])
+    run_scan(source_id, "series")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE audio_probe_cache SET metadata_revision=1"))
+
+    calls = []
+
+    def fake_probe(media, stop):
+        calls.append(media.path.name)
+        return [audio_probe.audio_track({"index": 0, "tags": {"title": "Russian"}})]
+
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    scan = run_scan(source_id, "series")
+    assert calls == ["two.mkv"] and scan["cached"] == 1 and scan["warnings"] == 0
+    assert run_scan(source_id, "series")["cached"] == 2 and calls == ["two.mkv"]
+
+
 def test_changed_file_invalidates_report_before_apply(library, monkeypatch):
     _, folder, source_id = library
     monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
@@ -131,6 +186,59 @@ def test_changed_file_invalidates_report_before_apply(library, monkeypatch):
     audio_scan.apply(scan["id"], False, revision)
     assert wait_job(scan["id"], "ready")["error"] == "stale_report"
     assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie"]
+
+
+def test_unapplied_report_is_recoverable_after_restart_and_newer_checks(library, monkeypatch):
+    engine, _, source_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Saved result")])
+    original = run_scan(source_id)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE audio_scan_jobs SET pending=NULL WHERE id=:id"), {"id": original["id"]})
+        connection.execute(text("""INSERT INTO audio_scan_jobs(id,status,folders,kind,total,pending)
+            VALUES(:id,'failed',json_array(:folder),'all',0,0)"""),
+                           [{"id": f"later{index}", "folder": source_id} for index in range(11)])
+    sqlite.init_local_db()
+    audio_scan.mark_interrupted()
+    assert audio_scan.recent_jobs(source_id)[-1]["pending"]
+    retry = audio_scan.start([source_id], "series", False, 21)
+    wait_job(retry["id"], "ready")
+    assert audio_scan.job(original["id"])["status"] == "ready"
+    assert audio_scan.report(original["id"], 1)["changed"] == 2
+    apply_scan(original)
+    assert audio_scan.job(original["id"])["status"] == "applied"
+    assert not any(row.get("pending") for row in audio_scan.recent_jobs(source_id))
+
+
+def test_scan_history_keeps_old_runs_and_lists_folder_paths(library, monkeypatch):
+    engine, _, source_id = library
+    with engine.begin() as connection:
+        connection.execute(text("""INSERT INTO audio_scan_jobs(id,status,folders,kind,total,pending)
+            VALUES(:id,'failed',json_array(:folder),'all',0,0)"""),
+                           [{"id": f"old{index}", "folder": source_id} for index in range(21)])
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
+    scan = run_scan(source_id)
+    page = audio_scan.history_page(1)
+    assert page["total"] == 22 and len(page["items"]) == 20
+    assert page["items"][0]["id"] == scan["id"]
+    assert page["items"][0]["folders"] == [{"id": source_id, "path": "nfs://fixture/media/"}]
+    assert [row["id"] for row in audio_scan.history_page(2)["items"]] == ["old1", "old0"]
+    assert audio_scan.job("old0")["status"] == "failed"
+    apply_scan(scan)
+    cached = run_scan(source_id)
+    changes = audio_scan.report(cached["id"], 1)
+    review = audio_scan.report(cached["id"], 1, review=True)
+    assert changes["total"] == 0 and review["total"] == 2
+    assert changes["revision"] == review["revision"]
+
+
+def test_collection_counts_only_visible_dubbings(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO collections_local(id,title) VALUES(230,'Collection')"))
+        connection.execute(text("UPDATE movies SET set_id=230 WHERE id=10"))
+        connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key) VALUES
+            ('movies',10,-1,'Studio','studio'),('movies',10,-1,'Commentary','commentary')"""))
+    assert catalog_v4.collection_detail(230)["movies"][0]["dubbing_count"] == 2
 
 
 def test_duplicate_start_and_stop_do_not_apply_partial_results(library, monkeypatch):
@@ -163,14 +271,31 @@ def test_paths_stay_inside_mount_and_service_metadata_is_ignored(library):
 
 def test_targeted_retry_preserves_previous_report(library, monkeypatch):
     _, _, source_id = library
-    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Studio")])
+    calls = []
+
+    def fake_probe(media, stop):
+        calls.append(media.path.name)
+        return [track("Studio")]
+
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
     first = run_scan(source_id)
+    calls.clear()
+    cached = run_scan(source_id)
+    assert cached["cached"] == 3 and not calls
+
+    def recovered_probe(media, stop):
+        calls.append(media.path.name)
+        return [track("Recovered Studio")]
+
+    monkeypatch.setattr(audio_scan, "probe", recovered_probe)
     retry = audio_scan.start([source_id], "series", True, 21)
     result = wait_job(retry["id"], "ready")
     assert result["total"] == result["probed"] == 1
+    assert calls == ["one.mkv"]
     report = audio_scan.report(retry["id"], 1)
     assert report["partial"] and report["items"][0]["total"] == 2
-    assert {job["id"] for job in audio_scan.recent_jobs()} == {first["id"], retry["id"]}
+    assert report["items"][0]["added"] == ["Recovered Studio"]
+    assert {job["id"] for job in audio_scan.recent_jobs()} == {first["id"], cached["id"], retry["id"]}
     assert audio_scan.report(first["id"], 1)["changed"] == 2
 
 
@@ -212,7 +337,9 @@ def test_discovers_kodi_nfs_roots_without_configuration_and_keeps_cache(library,
     assert wait_job(audio_scan.start(folder_ids, "all")["id"], "ready")["cached"] == len(calls) == 3
     assert audio_scan.remove_folder(custom)
     monkeypatch.delenv("KLM_AUDIO_SOURCES")
-    assert audio_scan.folders() == automatic
+    scanned = audio_scan.folders()
+    assert all(item["last_scan_at"] for item in scanned)
+    assert [dict(item, last_scan_at=None) for item in scanned] == automatic
 
 
 def test_sources_xml_and_folder_edit_restrict_scan_to_exact_kodi_paths(library, monkeypatch):
@@ -255,6 +382,225 @@ def test_sources_xml_and_folder_edit_restrict_scan_to_exact_kodi_paths(library, 
     assert audio_scan.report(first["id"], 1)["partial"]
     with pytest.raises(ProbeError, match="invalid_sources_xml"):
         audio_scan.import_folders("<!DOCTYPE sources><sources><video/></sources>")
+
+
+def test_folder_counts_match_mixed_scan_and_respect_folder_boundaries(library, monkeypatch):
+    engine, _, _ = library
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    root = "nfs://192.168.1.10/volume1/HDD 1/"
+    mixed = root + "Видео/"
+    sibling = root + "Видео архив/"
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE movies SET file_path=:path"), {"path": quote(mixed + "Фильм.mkv", safe=":/")})
+        connection.execute(text("UPDATE episodes_local SET file_path=:path WHERE id=21"), {"path": mixed + "Сериал.mkv"})
+        connection.execute(text("UPDATE episodes_local SET file_path=:path WHERE id=22"), {"path": sibling + "Сериал.mkv"})
+    folders = {item["path"]: item for item in audio_scan.folders()}
+    assert (folders[mixed]["movies"], folders[mixed]["episodes"]) == (1, 1)
+    assert (folders[sibling]["movies"], folders[sibling]["episodes"]) == (0, 1)
+    assert folders[mixed]["content_kind"] == "mixed"
+    assert folders[sibling]["content_kind"] == "series"
+    with engine.begin() as connection:
+        connection.execute(text("""INSERT INTO audio_scan_folder_history(prefix,finished_at) VALUES
+            (:mixed,'2026-11-01 11:00:00'),(:series,'2026-11-03 12:00:00')"""),
+                           {"mixed": mixed, "series": sibling})
+    assert [item["path"] for item in audio_scan.folders()] == [sibling, mixed]
+
+    calls = []
+
+    def fake_probe(item, stop):
+        calls.append(item.remote.path)
+        return [track("Studio")]
+
+    def locate(host, path, folder):
+        return RemoteFile(host, path, folder, 3, (path,), 512)
+
+    monkeypatch.setattr(audio_probe, "locate", locate)
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    parent = audio_scan.save_folder(root, "HDD 1")
+    value = run_scan(folders[mixed]["id"], "all")
+    assert value["total"] == 2
+    assert sorted(calls) == ["/volume1/HDD 1/Видео/Сериал.mkv", "/volume1/HDD 1/Видео/Фильм.mkv"]
+    value = wait_job(audio_scan.start([folders[mixed]["id"], parent], "all")["id"], "ready")
+    assert value["total"] == 3
+
+
+def test_original_audio_is_excluded_from_cached_results_and_catalog(library, monkeypatch):
+    engine, _, folder_id = library
+    calls = []
+
+    def fake_probe(item, stop):
+        calls.append(item.path.name)
+        return [
+            dict(track("English original"), index=0, language="ENG"),
+            dict(track(None), index=1, language="ja-JP"),
+            dict(track("JAP"), index=2, language="und"),
+            dict(track("Russian studio"), index=3),
+            dict(track("Original_audio 5.1"), index=4),
+            dict(track("Director's commentary"), index=5),
+            dict(track("Mandarin 5.1"), index=6, language="und"),
+            dict(track(None), index=7, language="zh-Hans"),
+        ] if item.path.name == "movie.mkv" else [dict(track("Japanese original"), language="jpn")]
+
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    first = run_scan(folder_id)
+    assert first["warnings"] == 0 and first["tracks"] == 1
+    assert first["finished_at"] and first["elapsed_seconds"] is not None
+    assert first["folder_progress"][0]["processed"] == first["total"] == 3
+    assert audio_scan.folders()[0]["last_scan_at"] == first["finished_at"]
+    assert [job["id"] for job in audio_scan.recent_jobs(folder_id)] == [first["id"]]
+    cached = run_scan(folder_id)
+    assert cached["cached"] == len(calls) == 3 and cached["tracks"] == 1
+    apply_scan(cached)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT name FROM audio_import_names")).scalars().all() == ["Russian studio"]
+        assert connection.execute(text("SELECT name FROM dubbings WHERE media_id=10")).scalar_one() == "Manual movie"
+
+
+def test_existing_originals_are_hidden_and_movies_sort_by_dubbing_type(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE dubbings SET dubbing_type='Дубляж' WHERE media_type='movie' AND media_id=10"))
+        connection.execute(text("""INSERT INTO dubbings(media_type,media_id,name) VALUES
+            ('movie',10,'Original_audio 5.1'),('movie',10,'Авторский одноголосый'),
+            ('movie',10,'Одноголосый'),('movie',10,'Многоголосый'),('movie',10,'Studio without type')"""))
+        connection.execute(text("""INSERT INTO season_dubbings(show_id,season_number,name) VALUES
+            (20,1,'Комментарии режиссёра')"""))
+        connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key) VALUES
+            ('movies',10,-1,'Cast commentary','cast commentary'),
+            ('movies',10,-1,'Двухголосый','двухголосый'),
+            ('series',20,1,'Original soundtrack','original soundtrack'),
+            ('series',20,1,'Китайский (audio 1)','китайский (audio 1)')"""))
+    items = catalog_v4.dubbings_for("movie", 10)
+    assert [item["dubbing_type"] for item in items] == [
+        "Дубляж", "Многоголосный", "Двухголосый", "Одноголосый", "Авторский одноголосый", None,
+    ]
+    assert [item["name"] for item in catalog_v4.season_dubbings_for_show(20)] == ["Manual series"]
+    with pytest.raises(ValueError, match="исключаются"):
+        catalog_v4.add_dubbing("movie", 10, "Commentaries")
+    with pytest.raises(ValueError, match="китайским языком"):
+        catalog_v4.add_dubbing("movie", 10, "Китайский")
+    items = catalog_v4.add_dubbing("movie", 10, "New studio", "Многоголосный")
+    new = next(item for item in items if item["name"] == "New studio")
+    catalog_v4.update_dubbing(new["id"], "Renamed studio")
+    assert next(item for item in catalog_v4.dubbings_for("movie", 10) if item["id"] == new["id"])["dubbing_type"] == "Многоголосный"
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM audio_import_names WHERE klm_dub_excluded(name)")).scalar_one() == 3
+
+
+def test_movie_order_holds_for_manual_and_imported_dubs(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key)
+            VALUES('movies',10,-1,'Imported studio','imported studio')"""))
+    manual, imported = catalog_v4.dubbings_for("movie", 10)
+    sorted_dubs = catalog_v4.reorder_dubbings(10, [imported["id"], manual["id"]])
+    assert [row["source"] for row in sorted_dubs] == ["file", "manual"]
+    with pytest.raises(ValueError, match="Список озвучек изменился"):
+        catalog_v4.reorder_dubbings(10, [imported["id"], 500])
+    catalog_v4.update_dubbing(manual["id"], "Renamed studio")
+    sqlite.init_local_db()
+    assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Imported studio", "Renamed studio"]
+
+
+def test_series_order_aligns_shared_dubs_and_keeps_each_show_separate(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO shows (id,title) VALUES (30,'Other series')"))
+        connection.execute(text("""INSERT INTO episodes_local(id,show_id,season_number,number) VALUES
+            (23,20,2,1),(31,30,1,1)"""))
+        connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key)
+            VALUES('series',20,2,'Shared B','shared b')"""))
+    catalog_v4.save_season_dubbings(20, 1, ["Shared A", "Only in season 1", "Shared B"])
+    catalog_v4.save_season_dubbings(20, 2, ["Shared A", "Only in season 2"])
+    catalog_v4.save_season_dubbings(30, 1, ["Shared A", "Shared B"])
+
+    season1 = [row for row in catalog_v4.season_dubbings_for_show(20) if row["season_number"] == 1]
+    catalog_v4.reorder_dubbings(20, [row["id"] for row in reversed(season1)], 1)
+    sqlite.init_local_db()
+    result = catalog_v4.season_dubbings_for_show(20)
+    assert [row["name"] for row in result if row["season_number"] == 1] == [
+        "Shared B", "Only in season 1", "Shared A",
+    ]
+    assert [row["name"] for row in result if row["season_number"] == 2] == [
+        "Shared B", "Shared A", "Only in season 2",
+    ]
+    assert [row["name"] for row in catalog_v4.season_dubbings_for_show(30)] == ["Shared A", "Shared B"]
+    assert next(row for row in result if row["season_number"] == 2)["source"] == "file"
+
+
+def test_four_probe_workers_share_two_slots_per_volume(library, monkeypatch):
+    engine, _, _ = library
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    current, maximum = {1: 0, 2: 0}, {1: 0, 2: 0}
+    four, release, lock = Event(), Event(), Lock()
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM movies"))
+        connection.execute(text("DELETE FROM episodes_local"))
+        for i in range(8):
+            volume = i // 4 + 1
+            connection.execute(text("INSERT INTO movies(id,title,file_path) VALUES (:id,:title,:path)"),
+                               {"id": 100+i, "title": f"Movie {i}", "path": f"nfs://192.168.1.10/volume{volume}/HDD/Movies/{i}.mkv"})
+
+    def locate(host, path, folder):
+        return RemoteFile(host, path, folder, 3, (path,), 512)
+
+    def fake_probe(media, stop):
+        volume = int(media.remote.path[7])
+        with lock:
+            current[volume] += 1
+            maximum[volume] = max(maximum[volume], current[volume])
+            if sum(current.values()) == 4:
+                four.set()
+        try:
+            release.wait(5)
+            return [track(media.path.stem)]
+        finally:
+            with lock:
+                current[volume] -= 1
+
+    monkeypatch.setattr(audio_probe, "locate", locate)
+    monkeypatch.setattr(audio_scan, "probe", fake_probe)
+    folders = audio_scan.folders()
+    job = audio_scan.start([item["id"] for item in folders], "all")
+    try:
+        assert four.wait(3)
+    finally:
+        release.set()
+    result = wait_job(job["id"], "ready")
+    assert maximum == {1: 2, 2: 2}
+    assert [item["processed"] for item in result["folder_progress"]] == [4, 4]
+    assert audio_scan.report(job["id"], 1)["total"] == 8
+    for folder in folders:
+        assert audio_scan.report(job["id"], 1, folder_id=folder["id"])["total"] == 4
+
+
+def test_removed_kodi_source_stays_hidden_until_explicitly_added(library, monkeypatch):
+    engine, _, _ = library
+    monkeypatch.delenv("KLM_AUDIO_SOURCES")
+    prefix = "nfs://192.168.1.10/volume1/HDD 1/Films/"
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE movies SET file_path=:path"), {"path": prefix + "movie.mkv"})
+    [original] = audio_scan.folders()
+    assert original["origin"] == "kodi"
+
+    assert audio_scan.remove_folder(original["id"])
+    assert not audio_scan.remove_folder(original["id"])
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE movies SET file_path=:path"), {"path": prefix + "new.mkv"})
+    sqlite.init_local_db()
+    assert not audio_scan.folders()
+    with pytest.raises(ProbeError, match="choose_folders"):
+        audio_scan.start([original["id"]], "movies")
+
+    assert audio_scan.save_folder(prefix, "Films") == original["id"]
+    [restored] = audio_scan.folders()
+    assert restored["origin"] == "manual"
+    assert audio_scan.remove_folder(restored["id"])
+    assert not audio_scan.folders()
+
+    xml = f"<sources><video><source><path>{prefix}</path></source></video></sources>"
+    assert audio_scan.import_folders(xml) == {"added": 1, "skipped": 0}
+    assert audio_scan.folders()[0]["origin"] == "xml"
 
 
 def test_scan_flags_deleted_movie_without_erasing_imported_names(library, monkeypatch):

@@ -77,10 +77,13 @@ def clean_path(value: str) -> str:
     return value.replace("\\", "/")
 
 
+def source_contains(path: str, prefix: str) -> bool:
+    return bool(path) and (path.startswith(prefix) or path == prefix.rstrip("/"))
+
+
 def source_for(raw_path: str, configured: list[Source]) -> Source | None:
     value = clean_path(raw_path)
-    return next((source for source in configured
-                 if value == source.prefix.rstrip("/") or value.startswith(source.prefix)), None)
+    return next((source for source in configured if source_contains(value, source.prefix)), None)
 
 
 def display_path(raw_path: str) -> str:
@@ -89,6 +92,65 @@ def display_path(raw_path: str) -> str:
 
 def name_key(name: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
+
+
+CHINESE_LANGUAGES = {
+    "zh", "zho", "chi", "cmn", "yue", "chinese", "китайский", "中文", "普通话", "普通話",
+    "mandarin", "mandarin chinese", "мандаринский", "cantonese", "кантонский", "粤语", "粵語",
+}
+ORIGINAL_LANGUAGES = {"en", "eng", "english", "английский", "ja", "jpn", "jap", "japanese", "японский", "日本語"} | CHINESE_LANGUAGES
+RUSSIAN_LANGUAGES = {"ru", "rus", "russian", "русский", "русская", "русское"}
+RUSSIAN_AUDIO_LABEL = "Русская дорожка"
+DUBBING_TYPES = ("Дубляж", "Многоголосный", "Двухголосый", "Одноголосый", "Авторский одноголосый")
+EXCLUDED_DUBBING = re.compile(r"\b(?:originals?|commentar(?:y|ies)|оригинал\w*|комментари\w*)\b")
+TYPE_PATTERNS = (
+    (DUBBING_TYPES[4], r"\b(?:авторск\w*|avo|author(?:'s)? voice[- ]?over)\b"),
+    (DUBBING_TYPES[1], r"\b(?:многоголос\w*|mvo|multi[- ]?voice)\b"),
+    (DUBBING_TYPES[2], r"\b(?:двухголос\w*|dvo|two[- ]?voice|dual[- ]?voice)\b"),
+    (DUBBING_TYPES[3], r"\b(?:одноголос\w*|svo|single[- ]?voice|one[- ]?voice)\b"),
+    (DUBBING_TYPES[0], r"\b(?:дубляж\w*|дублирова\w*|dub(?:bed|bing)?|full[- ]cast)\b"),
+)
+
+
+def excluded_dubbing_name(name: str | None) -> bool:
+    label = name_key(name or "").replace("_", " ")
+    language_label = re.split(r"\s*[(\[/]|\s+\d", label, maxsplit=1)[0].strip()
+    return language_label in CHINESE_LANGUAGES or bool(EXCLUDED_DUBBING.search(label))
+
+
+def dubbing_type_for_name(name: str | None) -> str | None:
+    label = name_key(name or "").replace("_", " ")
+    return next((kind for kind, pattern in TYPE_PATTERNS if re.search(pattern, label)), None)
+
+
+def original_audio(track: dict) -> bool:
+    language = name_key(track.get("language") or "")
+    if excluded_dubbing_name(track.get("name")):
+        return True
+    if re.split(r"[-_]", language, maxsplit=1)[0] in ORIGINAL_LANGUAGES:
+        return True
+    return language in {"", "und", "unknown"} and name_key(track.get("name") or "") in ORIGINAL_LANGUAGES
+
+
+def russian_audio_hint(value: str | None) -> bool:
+    label = name_key(value or "")
+    label = re.sub(r"\s*\((?:audio|track|дорожка)\s*#?\s*\d+\)$", "", label)
+    return label in RUSSIAN_LANGUAGES
+
+
+def dubbed_tracks(tracks: list[dict]) -> list[dict]:
+    result = []
+    for track in tracks:
+        if original_audio(track):
+            continue
+        language = re.split(r"[-_]", name_key(track.get("language") or ""), maxsplit=1)[0]
+        name = track.get("name")
+        if language in RUSSIAN_LANGUAGES and not track_name(name):
+            track = dict(track, name=RUSSIAN_AUDIO_LABEL)
+        elif language in {"", "und", "unknown"} and russian_audio_hint(name):
+            track = dict(track, name=RUSSIAN_AUDIO_LABEL, language="rus")
+        result.append(track)
+    return result
 
 
 @dataclass(frozen=True)
@@ -179,9 +241,26 @@ def track_name(value) -> str | None:
     generic = (r"(?:audio|soundhandler|stereo|mono|und|unknown|русский|russian|english|английский|"
                r"ru|rus|en|eng|[0-9. ]+|(?:audio|track|дорожка)\s*#?\s*\d+|"
                r"(?:aac|ac-?3|e-?ac-?3|truehd|dts(?:-hd)?(?: ma)?|flac|pcm)(?: [0-9.]+)?)")
-    if not label or len(label) > 200 or re.fullmatch(generic, name_key(label)):
+    if not label or len(label) > 200 or russian_audio_hint(label) or re.fullmatch(generic, name_key(label)):
         return None
     return label
+
+
+def audio_track(row: dict) -> dict:
+    tags = row.get("tags", {})
+    title = tags.get("title")
+    handler = tags.get("handler_name")
+    language = tags.get("language")
+    if name_key(language or "") in {"", "und", "unknown"}:
+        for label in (title, handler):
+            if isinstance(label, str) and name_key(label) in ORIGINAL_LANGUAGES:
+                language = name_key(label)
+                break
+            if isinstance(label, str) and russian_audio_hint(label):
+                language = "rus"
+                break
+    return {"index": row["index"], "name": track_name(title) or track_name(handler),
+            "language": language, "codec": row.get("codec_name"), "channels": row.get("channels")}
 
 
 def probe(media: Input, stop: Event) -> list[dict]:
@@ -221,13 +300,7 @@ def read_tracks(command, stop, disc):
                 continue
         if process.returncode or errors:
             raise ProbeError("playlist_unreadable" if disc else "unreadable")
-        return [
-            {"index": row["index"], "name": track_name(row.get("tags", {}).get("title"))
-             or track_name(row.get("tags", {}).get("handler_name")),
-             "language": row.get("tags", {}).get("language"), "codec": row.get("codec_name"),
-             "channels": row.get("channels")}
-            for row in json.loads(output)["streams"]
-        ]
+        return [audio_track(row) for row in json.loads(output)["streams"]]
     except (UnicodeError, ValueError, KeyError, TypeError) as error:
         raise ProbeError("unreadable") from error
     finally:

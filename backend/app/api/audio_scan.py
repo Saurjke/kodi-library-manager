@@ -73,8 +73,12 @@ def edit_folder(folder_id: str, payload: FolderInput):
 
 @router.delete("/folders/{folder_id}")
 def remove_folder(folder_id: str):
-    if not audio_scan.remove_folder(folder_id):
-        raise HTTPException(404, "scan_not_found")
+    try:
+        removed = audio_scan.remove_folder(folder_id)
+    except ProbeError as error:
+        raise HTTPException(422, error.code) from None
+    if not removed:
+        raise HTTPException(404, "folder_not_found")
     return {"ok": True}
 
 
@@ -93,9 +97,13 @@ def start(payload: ScanInput):
 
 
 @router.get("/jobs")
-def recent():
-    return {"items": audio_scan.recent_jobs()}
+def recent(folder_id: str | None = None):
+    return {"items": audio_scan.recent_jobs(folder_id)}
 
+
+@router.get("/history")
+def history(page: int = Query(1, ge=1)):
+    return audio_scan.history_page(page)
 
 @router.get("/jobs/{job_id}")
 def status(job_id: str):
@@ -108,8 +116,8 @@ def stop(job_id: str):
 
 
 @router.get("/jobs/{job_id}/report")
-def report(job_id: str, page: int = Query(1, ge=1), issues: bool = False):
-    value = audio_scan.report(job_id, page, issues)
+def report(job_id: str, page: int = Query(1, ge=1), issues: bool = False, folder_id: str | None = None, review: bool = False):
+    value = audio_scan.report(job_id, page, issues, folder_id, review=review)
     if value is None:
         raise HTTPException(404, "scan_not_found")
     return value

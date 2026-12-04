@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {audioFormatLabel, decadeLabel, genreLabel, locale, setLanguage, language, t} from './i18n';
+import type {Component} from 'vue';
+import {audioFormatLabel, decadeLabel, dubbingLabel, genreLabel, locale, setLanguage, language, t} from './i18n';
 import {ref,onMounted,computed,watch,nextTick,onBeforeUnmount} from 'vue';
 import {releaseHistory,releaseChanges} from './releaseHistory';
 import AudioScan from './AudioScan.vue';
@@ -25,20 +26,20 @@ type CollectionDetail = Collection & { movies:MediaSummary[] };
 type CatalogPage<T> = { items: T[]; total: number; page: number; per_page: number; pages: number; duplicates_scanning?: boolean };
 type ShowPage<T> = CatalogPage<T> & { years: number[]; genres: string[] };
 type Items<T> = { items: T[] };
-type Dubbing = { id: number; media_type: 'movie' | 'episode'; media_id: number; name: string; source?: 'manual' | 'file' };
+type Dubbing = { id: number; media_type: 'movie' | 'episode'; media_id: number; name: string; dubbing_type?: string | null; source?: 'manual' | 'file' };
 type SeasonDubbing = { id: number; show_id: number; season_number: number; name: string; position: number; dubbing_type: string | null; source?: 'manual' | 'file' };
 type CatalogView = 'collections' | 'shows' | 'movies';
 import {cursorTipFromMouse,cursorTipFromKeyboardFocus} from './cursorTooltip';
-import { House, Film, Tv, Layers3, LayoutGrid, Palette, CirclePlay, Sparkles, Star, Crown, Gem, ThumbsUp, Meh, CircleMinus, ScrollText, List, ListFilter, ArrowDownUp, ArrowUp, ArrowDown, Check, Clock3, Folder, ClipboardList, CopyX, Headphones, Clapperboard, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, AudioLines, Grid2X2, Grid3X3, Square, Mic2, MicOff, Boxes, PackageOpen, EyeOff, ShieldCheck, ScanSearch, MonitorPlay, Video, Layers, Sun, Monitor, Waves, ScanLine, Database, CheckCircle2, Pencil, Trash2, CircleAlert, Moon, RefreshCw, Code2, ServerCog, Activity } from '@lucide/vue';
-const insightIcons:any={replacements:ScanSearch,withDub:Mic2,withoutDub:MicOff,unrated:Star,inCollections:Boxes,outCollections:PackageOpen,unwatched:EyeOff,checked:ShieldCheck};
-const qualityIcons:any={ '4K':MonitorPlay,'1080p':Video,'Низкое качество':ScanLine,'Dolby Vision':Layers,'SDR':Sun,'HDR':Waves};
-const dashboardMetricIcons = [Film, LayoutGrid, Tv, null, null, AudioLines, Check, Clock3];
+import { House, Film, Tv, Layers3, LayoutGrid, Palette, CirclePlay, Sparkles, Star, Crown, Gem, ThumbsUp, Meh, CircleMinus, ScrollText, List, ListFilter, ArrowDownUp, ArrowUp, ArrowDown, Check, Clock3, Folder, ClipboardList, CopyX, Headphones, Clapperboard, ChevronLeft, ChevronRight, ChevronDown, AudioLines, Grid2X2, Grid3X3, Square, Boxes, PackageOpen, Sun, Monitor, Database, CheckCircle2, Pencil, Trash2, CircleAlert, Moon, RefreshCw, Code2, ServerCog, Tag } from '@lucide/vue';
 import GenreOverflow from './GenreOverflow.vue';
 import TitlePopover from './TitlePopover.vue';
 import WallTitle from './WallTitle.vue';
 import SeasonHeadingPopover from './SeasonHeadingPopover.vue';
 import DarkSelect from './DarkSelect.vue';
+import MediaQualityBadge from './MediaQualityBadge.vue';
 import SeasonDubbingChips from './SeasonDubbingChips.vue';
+import PosterDubbingBadge from './PosterDubbingBadge.vue';
+import DubbingOrderHandle from './DubbingOrderHandle.vue';
 import PosterImage from './PosterImage.vue';
 import FadeBackdrop from './FadeBackdrop.vue';
 import AudioOverflowPopover from './AudioOverflowPopover.vue';
@@ -237,7 +238,7 @@ const smartMedia=ref<'movies'|'series'>('movies');
 const catalogMedia=ref<'movies'|'series'|'collection'>('movies');
 const related=ref<MediaSummary[]>([]);
 const relatedShows=ref<MediaSummary[]>([]);
-const portalVersion='v1.10.2';
+const portalVersion='v1.11.5';
 
 // Detail-only badge preference. Other screens keep the standard KLM chips.
 type DetailBadgeStyle='standard'|'icon-dark'|'split'|'minimal';
@@ -252,6 +253,20 @@ const detailBadgeOptions=[
  {value:'split',label:'Split'},
  {value:'minimal',label:'Minimal'}
 ];
+const previewBadgeTags=['4K','HDR10','HEVC','MKV','BLU-RAY'];
+const badgeStyleDialog=ref<HTMLDialogElement|null>(null);
+const badgeStyleOpen=ref(false);
+const badgeStyleDraft=ref<DetailBadgeStyle>('standard');
+function openBadgeStyle(){
+ badgeStyleDraft.value=detailBadgeStyle.value;
+ badgeStyleOpen.value=true;
+ badgeStyleDialog.value?.showModal();
+ badgeStyleDialog.value?.focus({preventScroll:true});
+}
+function applyBadgeStyle(){
+ detailBadgeStyle.value=badgeStyleDraft.value;
+ badgeStyleDialog.value?.close();
+}
 // Only use actual FR-Badges filenames, with a standard chip for unmapped metadata.
 const frBadgeFiles:Record<string,string>={
  '4K':'4k.png','FULL HD':'1080p.png','1080p':'1080p.png','720p':'720p.png','LC':'res-720p.png','OPEN MATTE':'edit-open-matte.png',
@@ -272,15 +287,15 @@ function badgeFile(tag:string):string|undefined{
  if(v.startsWith('DV ')&&v.includes('P8'))return 'dv-p8.png';
  return frBadgeFiles[v] || (v.startsWith('DOLBY VISION')?'dolby-vision.png':undefined);
 }
-function frBadgeUrl(tag:string):string{
+function frBadgeUrl(tag:string,style=detailBadgeStyle.value):string{
  const file=badgeFile(tag);
- if(!file||detailBadgeStyle.value==='standard')return '';
- const dir={'icon-dark':'Badges-Icon-Dark','split':'Badges-Split','minimal':'Badges-Minimal'}[detailBadgeStyle.value];
+ if(!file||style==='standard')return '';
+ const dir={'icon-dark':'Badges-Icon-Dark','split':'Badges-Split','minimal':'Badges-Minimal'}[style];
  return `/badges/${dir}/${file}`;
 }
 async function openDubbingEditorFromTable(m:any){
  // Keep the catalogue history/scroll snapshot, then open the selected media directly in edit mode.
- if(!await (isSeries.value?openShow(m):openMovie(m)))return;
+ if(!await (collectionSelected.value?openCollectionMovie(m):isSeries.value?openShow(m):openMovie(m)))return;
  detailTab.value='audio';
  dubbingEdit.value=true;
  await nextTick();
@@ -320,7 +335,7 @@ watch(releaseModal,async open=>{
  await nextTick();
  if(open!==releaseModal.value)return;
  if(open)releaseDialog.value?.focus({preventScroll:true});
- else if(releaseTrigger?.isConnected&&releaseTrigger!==document.body)releaseTrigger.focus();
+ else if(releaseTrigger?.isConnected&&releaseTrigger!==document.body)releaseTrigger.focus({preventScroll:true});
  else document.querySelector<HTMLElement>('main > header h1')?.focus();
 });
 function onDialogKeydown(event:KeyboardEvent,dialog:HTMLElement|null,close:()=>void){
@@ -337,6 +352,7 @@ function dismissRelease(){localStorage.setItem('klm_last_seen_release',portalVer
 function releaseDetails(){const version=activeReleaseVersion.value;dismissRelease();go('changelog');if(version!==portalVersion){showAllReleaseHistory.value=true;expandedReleaseNotes.value=[version]}}
 
 const dubbingTypes=['Дубляж','Многоголосный','Двухголосый','Одноголосый','Авторский одноголосый'];
+const dubbingTypeOptions=computed(()=>[{value:'',label:t('Не указан')},...dubbingTypes.map(type=>({value:type,label:t(type)}))]);
 const saveOverlay=ref<'idle'|'saving'|'saved'>('idle');
 const seasonPage=computed(()=>Math.max(0,Math.floor(Math.max(0,availableSeasons.value.filter(n=>n>0).indexOf(seasonNum.value))/8)));
 const seasonPages=computed(()=>Math.max(1,Math.ceil(availableSeasons.value.filter(n=>n>0).length/8)));
@@ -362,6 +378,7 @@ function fileContainer(item:any){const raw=decodeKodiPath(String(item?.file_path
 
 const seasonDubbings=ref<SeasonDubbing[]>([]),seasonEdit=ref<number|null>(null),seasonDraft=ref<{name:string,dubbing_type:string}[]>([]),seasonSaveSuccess=ref(false);
 const dubbings=ref<Dubbing[]>([]),dubbingEdit=ref(false),dubbingDraft=ref(''),dubbingSaving=ref(false);
+const movieDubbingTypeDraft=ref('');
 function refreshAfterAudioImport(){
  if(selected.value)void loadDubbings().catch((cause:unknown)=>{error.value=cause instanceof Error?cause.message:String(cause)});
  if(section.value==='dashboard')void loadDashboard();
@@ -378,11 +395,60 @@ async function loadDubbings(){
   const d=await api<Items<Dubbing>>(`/api/dubbings/movie/${id}`);
   if(request!==detailRequest.value||selected.value?.id!==id)return;
   dubbings.value=d.items;seasonDubbings.value=[];
+  for(const item of movies.value)if(item.id===id)item.dubbing_count=d.items.length;
+  for(const collection of collectionReturnCache.values()){
+   const item=collection.movies.find(movie=>movie.id===id);
+   if(item)item.dubbing_count=d.items.length;
+  }
  }
 }
 const availableSeasons=computed(()=>[...new Set<number>((selected.value?.episodes||[]).flatMap(e=>e.season_number==null?[]:[e.season_number]))].sort((a,b)=>a-b));
-const seasonDubbingEntries=(num:number)=>seasonDubbings.value.filter((d:any)=>Number(d.season_number)===num).map((d:any)=>({name:String(d.name),dubbing_type:String(d.dubbing_type||''),source:d.source}));
-const seasonDubbingNames=(num:number)=>seasonDubbingEntries(num).map(d=>d.name);
+const seasonDubbingEntries=(num:number)=>seasonDubbings.value.filter(d=>d.season_number===num);
+const selectedSeasonEpisodes=computed(()=>(selected.value?.episodes||[]).filter(e=>e.season_number===seasonNum.value));
+const selectedSeasonDubbingCount=computed(()=>seasonDubbingEntries(seasonNum.value).length);
+const canReorderDubbings=computed(()=>detailType.value==='movie'
+ ? movieDubbings.value.length>1
+ : availableSeasons.value.some(season=>seasonDubbingEntries(season).length>1));
+
+function stepDubbing(id:number,direction:number,season?:number){
+ const entries=season===undefined?movieDubbings.value:seasonDubbingEntries(season);
+ const from=entries.findIndex(entry=>entry.id===id);
+ const target=from<0?undefined:entries[from+direction];
+ if(target)void moveDubbing(id,target.id,season);
+}
+
+async function moveDubbing(fromId:number,toId:number,season?:number){
+ const media=selected.value;
+ if(!media||!dubbingEdit.value||dubbingSaving.value||dubbingActionPending.value||fromId===toId)return;
+ const entries=season===undefined?movieDubbings.value:seasonDubbingEntries(season);
+ const order=entries.map(entry=>entry.id);
+ const from=order.indexOf(fromId),to=order.indexOf(toId);
+ if(from<0||to<0)return;
+ order.splice(from,1);
+ order.splice(to,0,fromId);
+ const token=detailRequest.value;
+ const focus=document.activeElement instanceof HTMLElement&&document.activeElement.matches('.dubbing-order-handle:focus-visible')
+  ? document.activeElement
+  : null;
+ const params={method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:order})};
+ dubbingSaving.value=true;
+ error.value='';
+ try{
+  if(season===undefined){
+   const result=await api<Items<Dubbing>>(`/api/dubbings/movie/${media.id}/order`,params);
+   if(token===detailRequest.value)dubbings.value=result.items;
+  }else{
+   const result=await api<Items<SeasonDubbing>>(`/api/dubbings/shows/${media.id}/seasons/${season}/order`,params);
+   if(token===detailRequest.value)seasonDubbings.value=result.items;
+  }
+ }catch(cause){
+  if(token===detailRequest.value)error.value=t(cause instanceof Error?cause.message:String(cause));
+ }finally{
+  dubbingSaving.value=false;
+  await nextTick();
+  if(token===detailRequest.value&&focus?.isConnected&&document.activeElement===document.body)focus.focus({preventScroll:true});
+ }
+}
 function editSeason(num:number){seasonSaveSuccess.value=false;seasonEdit.value=seasonEdit.value===num?null:num;seasonDraft.value=seasonDubbings.value.filter(d=>d.season_number===num&&d.source!=='file').map(d=>({name:d.name,dubbing_type:d.dubbing_type||''}))}
 async function saveSeasonDubbings(num:number){
  const show=selected.value;
@@ -395,9 +461,6 @@ async function saveSeasonDubbings(num:number){
   await loadDubbings();
   if(token!==detailRequest.value)return;
   seasonSaveSuccess.value=true;
-  for(const episode of show.episodes||[]){
-   if(episode.season_number!=null)episode.dubbing_count=seasonDubbingNames(episode.season_number).length;
-  }
   saveOverlay.value='saved';
   await new Promise(resolve=>setTimeout(resolve,950));
   if(token===detailRequest.value&&seasonEdit.value===num){seasonEdit.value=null;seasonSaveSuccess.value=false;}
@@ -409,9 +472,10 @@ async function saveDubbing(){
  if(!name||!id||dubbingSaving.value)return;
  dubbingSaving.value=true;
  try{
-  await api(`/api/dubbings/movie/${id}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+  await api(`/api/dubbings/movie/${id}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,dubbing_type:movieDubbingTypeDraft.value||null})});
   if(token!==detailRequest.value)return;
   dubbingDraft.value='';
+  movieDubbingTypeDraft.value='';
   await loadDubbings();
  }catch(e:any){if(token===detailRequest.value)error.value=e.message}
  finally{dubbingSaving.value=false}
@@ -420,6 +484,12 @@ const dubbingAction=ref<{mode:'rename'|'delete';dubbing:Dubbing}|null>(null);
 const dubbingDialog=ref<HTMLElement|null>(null);
 const dubbingNameInput=ref<HTMLInputElement|null>(null);
 const dubbingNameDraft=ref('');
+const dubbingActionTypeDraft=ref('');
+const dubbingActionChanged=computed(()=>{
+ const original=dubbingAction.value?.dubbing;
+ return !!original && !!dubbingNameDraft.value.trim() &&
+  (dubbingNameDraft.value.trim()!==original.name || dubbingActionTypeDraft.value!==(original.dubbing_type||''));
+});
 const dubbingActionPending=ref(false);
 const dubbingActionError=ref('');
 let dubbingActionTrigger:HTMLElement|null=null;
@@ -444,11 +514,12 @@ watch([selected,detailTab,dubbingEdit],([media,tab,editing],[previousMedia])=>{
  }
 });
 function openDubbingAction(mode:'rename'|'delete',dubbing:Dubbing,event:MouseEvent){
- if(dubbingActionPending.value)return;
+ if(dubbingActionPending.value||dubbingSaving.value)return;
  hideDubbingActionTip();
  dubbingActionTrigger=event.currentTarget as HTMLElement;
  dubbingActionError.value='';
  dubbingNameDraft.value=dubbing.name;
+ dubbingActionTypeDraft.value=dubbing.dubbing_type||'';
  dubbingAction.value={mode,dubbing};
 }
 function closeDubbingAction(){
@@ -459,7 +530,7 @@ async function submitDubbingAction(){
  if(!action||dubbingActionPending.value)return;
  const {mode,dubbing}=action;
  const name=dubbingNameDraft.value.trim();
- if(mode==='rename'&&(!name||name===dubbing.name))return;
+ if(mode==='rename'&&!dubbingActionChanged.value)return;
  const request=detailRequest.value;
  dubbingActionPending.value=true;
  dubbingActionError.value='';
@@ -467,13 +538,9 @@ async function submitDubbingAction(){
  try{
   const url=`/api/dubbings/${dubbing.id}`;
   if(mode==='rename'){
-   await api(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+   await api(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,dubbing_type:dubbingActionTypeDraft.value||null})});
   }else await api(url,{method:'DELETE'});
-  if(request===detailRequest.value){
-   dubbings.value=mode==='rename'
-    ?dubbings.value.map(item=>item.id===dubbing.id?{...item,name}:item)
-    :dubbings.value.filter(item=>item.id!==dubbing.id);
-  }
+  if(request===detailRequest.value)await loadDubbings();
   if(dubbingAction.value===action)dubbingAction.value=null;
  }catch(e){
   if(dubbingAction.value===action){
@@ -531,6 +598,12 @@ function resetDuplicateFilters(){
  clearFilters();
 }
 
+const audioFolderId=ref('');
+function showAudioFolder(id:string){
+ audioFolderId.value=id;
+ pushRoute(id ? '/audio-scan/'+encodeURIComponent(id) : '/audio-scan');
+ window.scrollTo({top:0,behavior:'instant'});
+}
 const sectionNames:any={dashboard:'Главная',catalog:'Каталог',movies:'Фильмы',series:'Сериалы',new:'Новинки',watching:'Смотрим',cartoons:'Мультфильмы',anime:'Аниме',collections:'Коллекции','audio-scan':'Проверка озвучек',changelog:'История изменений'};
 const sectionTitle=computed(()=>t(section.value==='catalog'?({movies:'Фильмы',series:'Сериалы',collection:'Коллекции'}[catalogMedia.value]):sectionNames[section.value]||'Каталог'));
 const formatRuntime=(value:any)=>{if(value==null||String(value).trim()==='')return '';const raw=String(value).trim();if(/^(\d{1,2}:)?\d{1,2}:\d{2}$/.test(raw)){const parts=raw.split(':').map(Number);const minutes=parts.length===3?parts[0]*60+parts[1]:parts[0];return minutes>=60?t('{0} ч {1} мин', Math.floor(minutes/60), minutes%60):t('{0} мин', minutes);}if(!/^\d+(\.\d+)?$/.test(raw))return raw;const n=Number(raw);if(!Number.isFinite(n)||n<=0)return '';const minutes=n>300?Math.round(n/60):Math.round(n);return minutes>=60?t('{0} ч {1} мин', Math.floor(minutes/60), minutes%60):t('{0} мин', minutes)};
@@ -722,11 +795,12 @@ async function openCollectionMovie(m:any){
  // detail transition followed by replaceState. Keep the collection entry intact.
  catalogueNavigationPending=true;
  try{
-  if(!await openMovie(m,false))return;
+  if(!await openMovie(m,false))return false;
   collectionSelected.value=null;
   const q=new URLSearchParams({media:'movies',id:String(m.id)});
   if(origin)q.set('from',String(origin));
   pushRoute('/catalog?'+q);
+  return true;
  }finally{catalogueNavigationPending=false}
 }
 function backToCollections(){++detailRequest.value;if(goBackToPreviousCatalog())return;collectionBackdropRequest++;collectionBackdrop.value='';collectionBackdropReady.value=false;collectionSelected.value=null;selected.value=null;pushRoute('/catalog?media=collection')}
@@ -763,7 +837,7 @@ const groupedExpandedDubbings=computed(()=>{
  }
  return [...groups.entries()].sort((a,b)=>a[0]-b[0]).map(([season,names])=>({season,names}));
 });
-async function expandDubbing(m:any){const token=++expandedDubbingRequest;const key=(isSeries.value?'series:':'movie:')+m.id;if(expandedDubbing.value===key){closingDubbing.value=key;setTimeout(()=>{if(closingDubbing.value===key){expandedDubbing.value=null;closingDubbing.value=null}},340);return}closingDubbing.value=null;expandedDubbing.value=key;expandedDubbingRows.value=[];expandedDubbingLoading.value=true;try{if(isSeries.value){const d=await api(`/api/dubbings/shows/${m.id}/seasons`);if(token===expandedDubbingRequest&&expandedDubbing.value===key)expandedDubbingRows.value=(d.items||[]).map((x:any)=>({name:x.name,season:x.season_number,type:x.dubbing_type||''}))}else{const d=await api(`/api/dubbings/movie/${m.id}`);if(token===expandedDubbingRequest&&expandedDubbing.value===key)expandedDubbingRows.value=(d.items||[]).map((x:any)=>({name:x.name,season:null,type:''}))}}catch(e:any){if(token===expandedDubbingRequest&&expandedDubbing.value===key)error.value=e.message}finally{if(token===expandedDubbingRequest)expandedDubbingLoading.value=false}}
+async function expandDubbing(m:any){const token=++expandedDubbingRequest;const key=(isSeries.value?'series:':'movie:')+m.id;if(expandedDubbing.value===key){closingDubbing.value=key;setTimeout(()=>{if(closingDubbing.value===key){expandedDubbing.value=null;closingDubbing.value=null}},340);return}closingDubbing.value=null;expandedDubbing.value=key;expandedDubbingRows.value=[];expandedDubbingLoading.value=true;try{if(isSeries.value){const d=await api(`/api/dubbings/shows/${m.id}/seasons`);if(token===expandedDubbingRequest&&expandedDubbing.value===key)expandedDubbingRows.value=(d.items||[]).map((x:any)=>({name:x.name,season:x.season_number,type:x.dubbing_type||''}))}else{const d=await api(`/api/dubbings/movie/${m.id}`);if(token===expandedDubbingRequest&&expandedDubbing.value===key)expandedDubbingRows.value=(d.items||[]).map((x:any)=>({name:x.name,season:null,type:x.dubbing_type||''}))}}catch(e:any){if(token===expandedDubbingRequest&&expandedDubbing.value===key)error.value=e.message}finally{if(token===expandedDubbingRequest)expandedDubbingLoading.value=false}}
 async function loadNextPage(){
  if(duplicatesActive.value&&duplicatesScanning.value)return;
  if(loadingNext.value||selected.value||collectionSelected.value||!routeReady.value||!autoPageArmed)return;
@@ -830,7 +904,7 @@ function go(s:string,record=true){
  selectedYear.value='';seriesGenre.value='';movieGenre.value='';seriesSort.value='title';if(s==='watching'){sortField.value='title';sortDesc.value=false;}section.value=s;
  smartMedia.value=s==='anime'||s==='series'?'series':'movies';
  catalogMedia.value=s==='collections'?'collection':(['series','anime'].includes(s)?'series':'movies');
- if(s==='audio-scan'){selected.value=null;collectionSelected.value=null;if(record)pushRoute('/audio-scan');return}
+ if(s==='audio-scan'){selected.value=null;collectionSelected.value=null;if(record)showAudioFolder('');return}
  if(s==='dashboard')loadDashboard();if(s==='changelog'){selected.value=null;collectionSelected.value=null;pushRoute('/changelog');return}selected.value=null;collectionSelected.value=null;query.value='';page.value=1;
  active.value=['new','watching','cartoons'].includes(s)?[s]:s==='anime'?['animated']:[];
  // Route restoration must never create another history entry or start an
@@ -922,7 +996,8 @@ const vReveal = {
     if(el.matches('.wall article, .cast-card, .dashboard .metric-card, .dashboard .dash-quicklook-card')){
       const siblings=Array.from(el.parentElement?.children||[]);
       const index=siblings.indexOf(el);
-      el.style.setProperty('--reveal-delay',`${Math.max(0,index)%6*95}ms`);
+      const step=el.matches('.wall article')?55:95;
+      el.style.setProperty('--reveal-delay',`${Math.max(0,index)%6*step}ms`);
     }
     // Initial viewport content must never be hidden while waiting for scroll.
     const rect=el.getBoundingClientRect();
@@ -1035,7 +1110,17 @@ const hdrTotal=computed(()=>hdrSlices.value.reduce((sum,item)=>sum+Number(item.v
 const hdrPercent=computed(()=>new Intl.NumberFormat(locale.value,{maximumFractionDigits:1}));
 
 const mediaSlices=computed(()=>donutSlices(ratingGroups.value.map((g:any)=>({...g,value:g.count}))));
-const dashboardCards=computed(()=>[{label:'Фильмы в Kodi',value:dashboard.value?.live?.movies},{label:'Сериалы',value:dashboard.value?.live?.shows},{label:'Эпизоды',value:dashboard.value?.live?.episodes},{label:'4K',value:metric('resolution','4K')},{label:'Full HD · 1080p',value:metric('resolution','1080p')},{label:'Аудиодорожек',value:dashboard.value?.audio_tracks_total},{label:'Просмотрено',value:dashboard.value?.watched},{label:'Не просмотрено',value:dashboard.value?.unwatched}]);
+type DashboardMetric = {label:string; value:number|null|undefined; icon:Component};
+const dashboardMetrics=computed<DashboardMetric[]>(()=>[
+ {label:'Фильмы',value:dashboard.value?.live?.movies ?? dashboard.value?.cached_movies,icon:Film},
+ {label:'Сериалы',value:dashboard.value?.live?.shows,icon:LayoutGrid},
+ {label:'Эпизоды',value:dashboard.value?.live?.episodes,icon:Tv},
+ {label:'Аудиодорожек',value:dashboard.value?.audio_tracks_total,icon:AudioLines},
+ {label:'Просмотрено',value:dashboard.value?.watched,icon:Check},
+ {label:'Не просмотрено',value:dashboard.value?.unwatched,icon:Clock3},
+ {label:'В коллекциях',value:dashboard.value?.movies_in_collections,icon:Boxes},
+ {label:'Вне коллекций',value:dashboard.value?.movies_without_collections,icon:PackageOpen},
+]);
 function dashboardToCatalog(group:string,label:string){
  go('movies');const value=label.toLowerCase();let filter=['4k','1080p','lc','dolbyvision','hdr','hdr10','hdr10plus','hevc','h264','h265','vc1','av1'].includes(value)?value:'';
  if(group==='resolution'&&!filter)filter=value==='4k'?'4k':value==='1080p'?'1080p':value==='720p'||value.includes('другое')||value.includes('низкое')?'lc':'';
@@ -1066,19 +1151,7 @@ const replacementBreakdown=computed(()=>([{label:'Низкое разрешен�
 function reasonKind(reason:string){return 'reason-'+reasonCategory(reason)}
 const audioTop=(key:string)=>(dashboard.value?.[key]||[]).slice(0,4);
 const audioRest=(key:string)=>(dashboard.value?.[key]||[]).slice(4);
-const libraryInsights=computed(()=>[
- {label:'Кандидаты на замену',value:dashboard.value?.replacement_total||0,description:'Перейти к списку проверки',action:'replacements',icon:'replacements'},
- {label:'С озвучками',value:dashboard.value?.movies_with_dubbings??0,description:'Фильмов с сохранёнными озвучками',action:'overview',icon:'withDub'},
- {label:'Без озвучки',value:dashboard.value?.movies_without_dubbings??0,description:'Фильмов без сохранённых озвучек',action:'overview',icon:'withoutDub'},
- {label:'Без оценки',value:dashboard.value?.missing_rating||0,description:'Не заполнен рейтинг Kodi',action:'overview',icon:'unrated'},
- {label:'В коллекциях',value:dashboard.value?.movies_in_collections??0,description:'Фильмов, входящих в коллекции Kodi',action:'collections',icon:'inCollections'},
- {label:'Вне коллекций',value:dashboard.value?.movies_without_collections??0,description:'Фильмов без коллекции Kodi',action:'overview',icon:'outCollections'},
- {label:'Не просмотрено',value:dashboard.value?.unwatched||0,description:'По данным просмотров Kodi',action:'overview',icon:'unwatched'},
- {label:'Проверено видео',value:dashboard.value?.cached_movies||0,description:'Фильмов в локальном снимке',action:'sync',icon:'checked'}
-]);
-function insightAction(action:string){if(action==='collections'){go('collections');return}if(action==='replacements')document.getElementById('replacement-queue')?.scrollIntoView({behavior:'smooth',block:'start'});else document.getElementById('quality-overview')?.scrollIntoView({behavior:'smooth',block:'start'})}
 
-function metric(key:string,name:string){return dashboard.value?.[key]?.find((x:any)=>x.name===name)?.value??0}
 function maxValue(items:any[]){return Math.max(1,...(items||[]).map((x:any)=>x.value))}
 const hasLocal=computed(()=>Number(syncState.value?.local_count||0)>0);
 const showSdrTag=(item:any)=>!hasHdrValue(item);
@@ -1150,7 +1223,7 @@ async function restoreRoute(){
   return;
  }
  if(first==='dashboard'||first===''){go('dashboard',false);return}
- if(first==='audio-scan'){go('audio-scan',false);return}
+ if(first==='audio-scan'){audioFolderId.value=path[1]||'';go('audio-scan',false);return}
  if(first==='changelog'){go('changelog',false);return}
  let media=params.get('media')||'movies',smart=params.get('smart')||'';
  let id=params.get('id');
@@ -1214,7 +1287,7 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
   <button type="button" lang="ru" :class="{chosen:language==='ru'}" :aria-pressed="language==='ru'" aria-label="Русский" @click="setLanguage('ru')">RUS</button>
   <button type="button" lang="en" :class="{chosen:language==='en'}" :aria-pressed="language==='en'" aria-label="English" @click="setLanguage('en')">ENG</button>
 </div><div class="theme-switch" role="group" :aria-label="t('Тема интерфейса')"><button type="button" :class="{chosen:themeMode==='light'}" :aria-pressed="themeMode==='light'" :aria-label="t('Светлая тема')" @click="applyTheme('light')"><Sun class="klm-icon" :size="18" aria-hidden="true" /></button><button type="button" :class="{chosen:themeMode==='dark'}" :aria-pressed="themeMode==='dark'" :aria-label="t('Тёмная тема')" @click="applyTheme('dark')"><Moon class="klm-icon" :size="18" aria-hidden="true" /></button><button type="button" :class="{chosen:themeMode==='system'}" :aria-pressed="themeMode==='system'" :aria-label="t('Системная тема')" @click="applyTheme('system')"><Monitor class="klm-icon" :size="18" aria-hidden="true" /></button></div></div></header>
-<AudioScan :visible="section==='audio-scan'" @open="section!=='audio-scan'&&go('audio-scan')" @applied="refreshAfterAudioImport"/>
+<AudioScan :visible="section==='audio-scan'" :folder-id="audioFolderId" @navigate="showAudioFolder" @applied="refreshAfterAudioImport"/>
 <template v-if="section!=='audio-scan'"><section v-if="section==='dashboard'" class="summary"><div class="klm-summary-stat"><small>{{ t('Фильмов в Kodi') }}</small><strong>{{status?.movie_count??'—'}}</strong></div><div class="klm-summary-stat"><small>{{ t('В локальном каталоге') }}</small><strong>{{syncState?.local_count??0}}</strong></div><div class="klm-summary-stat klm-summary-date"><small>{{ t('Последняя синхронизация') }}</small><strong class="date">{{syncState?.last_sync?new Date(syncState.last_sync).toLocaleString(locale):t('Ещё не выполнялась')}}</strong></div><div class="klm-sync-control" :class="['klm-sync-'+syncFeedback,{'klm-sync-settling':syncButtonSettling}]">
   <div class="klm-sync-info" aria-live="polite">
    <div v-if="syncProgressVisible" class="klm-sync-progress-wrap">
@@ -1232,8 +1305,8 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
    <span>{{syncFeedback==='running'?t('Синхронизируем…'):syncFeedback==='success'?t('Готово'):syncFeedback==='error'?t('Повторить'):t('Синхронизировать')}}</span>
   </button>
  </div></section>
-<div v-if="section==='dashboard'" class="dashboard-audio-scan"><a class="release-secondary" href="/audio-scan" @click.prevent="go('audio-scan')"><Headphones :size="17" aria-hidden="true"/>{{t('Проверка озвучек')}}</a></div>
- <section v-if="section==='dashboard'" class="klm-platform-grid" :aria-label="t('Технологии и сервер Kodi Library Manager')">
+
+<p v-if="error" class="error" role="alert">{{t(error)}}</p> <section v-if="section==='dashboard'" class="klm-platform-grid" :aria-label="t('Технологии и сервер Kodi Library Manager')">
   <article class="klm-platform-card klm-platform-stack">
    <div class="klm-platform-icon"><Code2 :size="26" :stroke-width="1.8" aria-hidden="true" /></div>
    <div class="klm-platform-content"><div class="klm-platform-kicker">{{ t('ТЕХНОЛОГИИ') }}</div><h3>{{ t('На чём работает KLM') }}</h3>
@@ -1246,15 +1319,64 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
     <div class="klm-platform-parts"><div><span>{{ t('Развёртывание') }}</span><strong>{{ t('Docker · NAS / сервер') }}</strong><small>{{runtimeInfo?.architecture||t('Архитектура определяется…')}} · Linux</small></div><div><span>{{ t('Аппаратная платформа') }}</span><strong>{{runtimeInfo?.cpu_model||t('Характеристики загружаются…')}}</strong><small>{{runtimeInfo?.logical_cpus?runtimeInfo.logical_cpus+t(' логических CPU'):t('CPU не определён')}} · {{runtimeInfo?.memory_gib?runtimeInfo.memory_gib+t(' ГБ RAM'):t('RAM не определена')}}{{runtimeInfo?.hardware_model?' · '+runtimeInfo.hardware_model:''}}</small></div></div>
    </div>
   </article>
- </section><p v-if="error" class="error" role="alert">{{t(error)}}</p><section v-if="section==='dashboard'" class="dashboard" :aria-busy="dashboardLoading">
-  <div class="dash-heading"><div><h2>{{ t('Обзор медиатеки') }}</h2><p>{{ t('Общие количества — из Kodi, характеристики видео — из последней синхронизации') }}</p></div><div class="dash-heading-actions"><div class="dashboard-badge-picker"><DarkSelect v-model="detailBadgeStyle" :label="t('Выбор бейджиков')" :options="detailBadgeOptions.map(option=>({...option,label:t(option.label)}))"/></div><button class="dashboard-refresh-button" :class="{'dashboard-refresh-success':dashboardRefreshFeedback==='success','dashboard-refresh-error':dashboardRefreshFeedback==='error'}" @click="loadDashboard(true)" :disabled="dashboardLoading" :aria-busy="dashboardLoading" aria-live="polite"><span v-if="dashboardRefreshFeedback==='running'" class="klm-sync-spinner" aria-hidden="true"></span><CheckCircle2 v-else-if="dashboardRefreshFeedback==='success'" class="klm-icon" :size="18" aria-hidden="true"/><RefreshCw v-else class="klm-icon" :size="17" aria-hidden="true"/><span>{{dashboardRefreshFeedback==='running'?t('Обновляем…'):dashboardRefreshFeedback==='success'?t('Готово'):dashboardRefreshFeedback==='error'?t('Повторить'):t('Обновить')}}</span></button></div></div>
+ </section>
+<section v-if="section==='dashboard'" class="dashboard" :aria-busy="dashboardLoading">
+  <div class="dash-heading">
+   <div class="dashboard-overview-title">
+    <h2>{{t('Обзор медиатеки')}}</h2>
+    <p>{{t('Фильмы, сериалы, эпизоды, аудиодорожки и статус просмотра.')}}</p>
+   </div>
+   <div class="dashboard-toolbar">
+  <button class="dashboard-action dashboard-refresh-button" type="button" aria-describedby="dashboard-refresh-hint"
+    :class="{'dashboard-refresh-success':dashboardRefreshFeedback==='success','dashboard-refresh-error':dashboardRefreshFeedback==='error'}"
+    @click="loadDashboard(true)" :disabled="dashboardLoading" :aria-busy="dashboardLoading" aria-live="polite">
+   <span v-if="dashboardRefreshFeedback==='running'" class="klm-sync-spinner" aria-hidden="true"></span>
+   <CheckCircle2 v-else-if="dashboardRefreshFeedback==='success'" class="klm-icon" :size="17" aria-hidden="true"/>
+   <RefreshCw v-else class="klm-icon" :size="17" aria-hidden="true"/>
+   <span class="dashboard-refresh-caption">
+    <span aria-hidden="true">{{t('Обновить данные')}}</span>
+    <span>{{dashboardRefreshFeedback==='running'?t('Обновляем…'):dashboardRefreshFeedback==='success'?t('Готово'):dashboardRefreshFeedback==='error'?t('Повторить'):t('Обновить данные')}}</span>
+   </span>
+  </button>
+  <button class="dashboard-action" type="button" aria-haspopup="dialog" @click="openBadgeStyle"><Tag class="klm-icon" :size="17" aria-hidden="true"/>{{t('Стиль бейджей')}}</button>
+  <a class="dashboard-action" href="/audio-scan" @click.prevent="go('audio-scan')"><Headphones class="klm-icon" :size="17" aria-hidden="true"/>{{t('Проверка озвучек')}}</a>
+  <small id="dashboard-refresh-hint" class="dashboard-refresh-hint">{{t('Обновление пересчитывает показатели. Синхронизация загружает данные из Kodi.')}}</small>
+ </div>
+  </div>
   <p v-if="dashboard?.live_error" class="error">{{ t('Не удалось получить текущие количества из Kodi.') }}</p>
-  <div class="dash-metrics"><div v-for="(card,i) in dashboardCards" :key="card.label" v-reveal class="metric-card" :class="'metric-accent-'+i"><div class="metric-card-top"><div class="metric-icon" :class="'metric-'+i"><component :is="dashboardMetricIcons[i]" v-if="dashboardMetricIcons[i]" class="klm-icon" :size="24" aria-hidden="true" /><span v-else>{{['','','','4K','HD','DV'][i]}}</span></div><strong>{{card.value??'—'}}</strong></div><small>{{t(card.label)}}</small></div></div>
-  <section class="dash-quicklook" :aria-label="t('Показатели медиатеки')">
-    <div v-reveal class="dash-quicklook-card quicklook-accent-4k"><div class="dash-quicklook-head"><div class="dash-quicklook-symbol"><MonitorPlay :size="19" aria-hidden="true" /></div><b>{{ t('4K в медиатеке') }}</b><span>{{dashboard?.cached_movies?Math.round(100*metric('resolution','4K')/dashboard.cached_movies):0}}%</span></div><div class="dash-quicklook-track"><span :style="{width:(dashboard?.cached_movies?100*metric('resolution','4K')/dashboard.cached_movies:0)+'%'}"></span></div><button @click="dashboardToCatalog('resolution','4K')">{{ t('Открыть 4K в каталоге') }} <ArrowUpRight class="klm-icon" :size="14" /></button></div>
-    <div v-reveal class="dash-quicklook-card quicklook-accent-watched"><div class="dash-quicklook-head"><div class="dash-quicklook-symbol"><CheckCircle2 :size="19" aria-hidden="true" /></div><b>{{ t('Просмотрено') }}</b><span>{{dashboard?.cached_movies?Math.round(100*(dashboard?.watched||0)/dashboard.cached_movies):0}}%</span></div><div class="dash-quicklook-track watched"><span :style="{width:(dashboard?.cached_movies?100*(dashboard?.watched||0)/dashboard.cached_movies:0)+'%'}"></span></div><small>{{ t('По отметкам Kodi ·') }} {{dashboard?.watched||0}} {{ t('из') }} {{dashboard?.cached_movies||0}}</small></div>
-    <div v-reveal class="dash-quicklook-card quicklook-accent-audio"><div class="dash-quicklook-head"><div class="dash-quicklook-symbol"><Headphones :size="19" aria-hidden="true" /></div><b>{{ t('Аудиоформаты') }}</b><span>{{(dashboard?.audio_codecs||[]).length}}</span></div><div class="dash-quicklook-codecs"><span v-for="(item,i) in (dashboard?.audio_codecs||[]).slice(0,3)" :key="item.name" :style="{'--bar-color':chartColors[i%chartColors.length]}">{{t(item.name)}}</span></div><small>{{ t('По данным последней синхронизации') }}</small></div>
-  </section>
+  <div class="dash-metrics" role="list" :aria-label="t('Показатели медиатеки')">
+   <div v-for="(card,i) in dashboardMetrics" :key="card.label" v-reveal role="listitem"
+     class="metric-card" :class="'metric-accent-'+i">
+    <div class="metric-card-top">
+     <div class="metric-icon"><component :is="card.icon" class="klm-icon" :size="24" aria-hidden="true"/></div>
+     <strong>{{card.value??'—'}}</strong>
+    </div>
+    <small>{{t(card.label)}}</small>
+   </div>
+  </div>
+  <section class="quality-command replacement-section" id="replacement-queue"><div class="panel-heading"><div><h3>{{ t('Кандидаты на замену') }}</h3><p>{{ t('Фильмы с низким разрешением, устаревшим кодеком или отсутствующими техническими сведениями. Отсутствие HDR само по себе не считается недостатком.') }}</p></div><span>{{dashboard?.replacement_total||0}} {{ t('требуют проверки') }}</span></div><div v-if="replacementCandidates.length" class="replacement-summary"><span v-for="item in replacementBreakdown" :key="item.kind" class="replacement-summary-item" :class="['summary-'+item.kind,{chosen:replacementFilter===item.kind}]" role="button" tabindex="0" :aria-pressed="replacementFilter===item.kind" @click="replacementFilter=replacementFilter===item.kind?'all':item.kind" @keydown.enter="replacementFilter=replacementFilter===item.kind?'all':item.kind"><b>{{item.count}}</b> {{t(item.label)}}</span></div><div v-if="replacementCandidates.length" class="replacement-list"><button v-for="m in replacementVisible" :key="m.id" class="replacement-item" @click="go('movies');openMovie(m)"><PosterImage :src="m.poster" :alt="m.title||''"/><span class="replacement-info"><b>{{m.title}}</b><small>{{m.year||t('Год неизвестен')}} · {{m.resolution||t('Разрешение не указано')}} · {{m.video_codec||t('Кодек не указан')}}</small><span class="replacement-reasons"><span v-for="reason in m.reasons" :key="reason" :class="reasonKind(reason)">{{t(reason)}}</span></span></span><span class="replacement-arrow" aria-hidden="true">↗</span></button></div><p v-else class="no-data">{{ t('Кандидатов не найдено. Если библиотека ещё не синхронизирована, сначала запусти синхронизацию.') }}</p><div v-if="replacementPages>1" class="replacement-pager" :aria-label="t('Страницы кандидатов на замену')"><span>{{ t('Показаны') }} {{(replacementPage-1)*replacementPageSize+1}}–{{Math.min(replacementPage*replacementPageSize,replacementFiltered.length)}} {{ t('из') }} {{replacementFiltered.length}}</span><div><button type="button" :disabled="replacementPage===1" @click="replacementPage--" :aria-label="t('Предыдущая страница')">‹</button><span>{{replacementPage}} / {{replacementPages}}</span><button type="button" :disabled="replacementPage===replacementPages" @click="replacementPage++" :aria-label="t('Следующая страница')">›</button></div></div></section>
+  <div id="quality-overview" class="dash-panels dashboard-quality-panels">
+    <section class="dash-panel"><div class="panel-heading"><h3>{{ t('Разрешение видео') }}</h3><span>{{ t('Количество фильмов') }}</span></div><div v-for="item in dashboardResolutions" :key="item.name" class="bar-item dash-bar-action" role="button" tabindex="0" @click="dashboardToCatalog('resolution',item.name)" @keydown.enter="dashboardToCatalog('resolution',item.name)" @keydown.space.prevent="dashboardToCatalog('resolution',item.name)"><div class="bar-label"><span>{{t(item.name)}}</span><b>{{item.value}}</b></div><div class="bar-track"><div class="bar-fill resolution-fill" :style="{width:100*item.value/maxValue(dashboardResolutions)+'%'}"></div></div></div><p v-if="dashboardResolutions.length" class="resolution-low-note">{{ t('Низкое разрешение — обобщённая категория видео ниже Full HD (1080p) или с неустановленным разрешением. В каталоге такие записи обозначаются чипсом LC.') }}</p><p v-else class="no-data">{{ t('Нет данных') }}</p></section>
+    <section v-reveal class="dash-panel hdr-share-panel">
+      <div class="panel-heading"><h3>{{ t('HDR и Dolby Vision') }}</h3><span>DV: {{dashboard?.hdr_dv_total||0}} {{ t('· по видеофайлам') }}</span></div>
+      <template v-if="hdrTotal">
+        <div class="hdr-share-track" aria-hidden="true">
+          <span v-for="item in hdrSlices" :key="item.name" class="hdr-share-segment"
+            :class="{'is-dimmed':hdrHover!==null&&hdrHover!==item.index}"
+            :style="{flexGrow:item.value,backgroundColor:chartColors[item.index%chartColors.length]}"></span>
+        </div>
+        <div class="hdr-share-legend">
+          <button v-for="item in hdrSlices" :key="item.name" type="button" class="hdr-share-row"
+            @mouseenter="hdrHover=item.index" @mouseleave="hdrHover=null" @focus="hdrHover=item.index" @blur="hdrHover=null"
+            @click="dashboardToCatalog('hdr',item.name)">
+            <i aria-hidden="true" :style="{backgroundColor:chartColors[item.index%chartColors.length]}"></i>
+            <span>{{t(item.name)}}</span><strong>{{item.value}}</strong><small>{{hdrPercent.format(item.pct)}} %</small>
+          </button>
+        </div>
+      </template>
+      <p v-else class="rating-chart-empty">{{ t('В локальном каталоге пока нет данных о форматах видео') }}</p>
+    </section>
+  </div>
   <section class="rating-analytics" :aria-label="t('Аналитика рейтингов медиатеки')">
     <div v-reveal class="rating-chart-card rating-chart-wide">
       <div class="panel-heading"><div><h3>{{ t('Распределение рейтингов') }}</h3><p>{{ t('Фильмы, сериалы и анимация · оценки Kodi · текущий снимок') }}</p></div><span>{{ t('Количество произведений') }}</span></div>
@@ -1307,39 +1429,18 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
   </section>
   <Teleport to="body"><div v-if="genreTip" class="klm-genre-cursor-tip" role="tooltip" :style="{left:genreTip.x+'px',top:genreTip.y+'px'}">{{genreTip.text}}</div></Teleport>
   <Teleport to="body"><div v-if="heatmapTip" class="release-heatmap-floating-tooltip" role="tooltip" :style="{left:heatmapTip.x+'px',top:heatmapTip.y+'px'}">{{heatmapTip.text}}</div></Teleport>
-  <div class="dash-insights"><button v-for="item in libraryInsights" :key="item.label" v-reveal class="dash-insight" @click="insightAction(item.action)"><component :is="insightIcons[item.icon]" class="klm-icon dash-insight-icon" :size="30" :stroke-width="1.7" aria-hidden="true"/><span>{{t(item.label)}}</span><strong>{{item.value}}</strong><small>{{t(item.description)}} <span aria-hidden="true">↗</span></small></button></div><div v-if="!dashboard?.has_cached_data" class="dash-note">{{ t('Для графиков по разрешению, кодекам и жанрам сначала нажми «Синхронизировать».') }}</div>
-  <section v-reveal class="library-health" :aria-label="t('Сводка качества библиотеки')"><div class="library-health-heading"><div class="library-health-title"><div><h3>{{ t('Пульс медиатеки') }}</h3><p>{{ t('Доля основных форматов в локальном каталоге. Нажми на карточку, чтобы открыть фильмы.') }}</p></div></div><div class="library-health-pulse" aria-hidden="true"><Activity :size="29" :stroke-width="1.9" /></div></div><div class="library-health-track" role="group" :aria-label="t('Разрешения видео')"><button v-for="item in [{label:'4K',count:metric('resolution','4K'),filter:'4k',description:'Ultra HD',icon:MonitorPlay},{label:'1080p',count:metric('resolution','1080p'),filter:'1080p',description:'Full HD',icon:Video},{label:'LC',count:(dashboard?.resolution||[]).filter((r:any)=>!['4K','1080p'].includes(r.name)).reduce((sum:number,r:any)=>sum+r.value,0),filter:'lc',description:t('Низкое разрешение'),icon:ScanLine}]" :key="item.filter" :class="'health-'+item.filter" @click="dashboardToCatalog('resolution',item.filter)" :aria-label="item.label+': '+item.count+t(' фильмов')" :disabled="!item.count"><span class="health-card-top"><span class="health-card-icon"><component :is="item.icon" :size="24" :stroke-width="1.8" aria-hidden="true" /></span><strong>{{item.count}}</strong></span><span class="health-card-label">{{t(item.label)}} <small>{{t(item.description)}}</small></span></button></div></section><section v-reveal class="quality-command" id="quality-overview"><div class="panel-heading"><div><h3>{{ t('Контроль качества медиатеки') }}</h3><p>{{ t('Нажми на показатель, чтобы открыть подходящие фильмы в каталоге. Оценка основана на метаданных последней синхронизации.') }}</p></div><span>{{ t('По данным Kodi') }}</span></div><div class="quality-command-grid"><button v-for="item in [{name:'4K',value:metric('resolution','4K'),filter:'4k'},{name:'1080p',value:metric('resolution','1080p'),filter:'1080p'},{name:'Низкое качество',value:(dashboard?.resolution||[]).filter((r:any)=>!['4K','1080p'].includes(r.name)).reduce((sum:number,r:any)=>sum+r.value,0),filter:'lc'},{name:'Dolby Vision',value:dashboard?.hdr_dv_total||0,filter:'dolbyvision'},{name:'SDR',value:(dashboard?.hdr||[]).filter((x:any)=>/^SDR/i.test(x.name)).reduce((a:number,x:any)=>a+Number(x.value||0),0),filter:'sdr'},{name:'HDR',value:(dashboard?.hdr||[]).filter((x:any)=>!/^SDR/i.test(x.name)).reduce((a:number,x:any)=>a+Number(x.value||0),0),filter:'hdr'}]" :key="item.name" class="quality-command-card" @click="dashboardToCatalog(['dolbyvision','sdr','hdr'].includes(item.filter)?'hdr':'resolution',item.filter)"><component :is="qualityIcons[item.name]" class="klm-icon quality-command-icon" :size="32" :stroke-width="1.7" aria-hidden="true"/><span>{{t(item.name)}}</span><strong>{{item.value}}</strong><small>{{ t('Открыть в каталоге ↗') }}</small></button></div></section>
-  <section class="quality-command replacement-section" id="replacement-queue"><div class="panel-heading"><div><h3>{{ t('Кандидаты на замену') }}</h3><p>{{ t('Фильмы с низким разрешением, устаревшим кодеком или отсутствующими техническими сведениями. Отсутствие HDR само по себе не считается недостатком.') }}</p></div><span>{{dashboard?.replacement_total||0}} {{ t('требуют проверки') }}</span></div><div v-if="replacementCandidates.length" class="replacement-summary"><span v-for="item in replacementBreakdown" :key="item.kind" class="replacement-summary-item" :class="['summary-'+item.kind,{chosen:replacementFilter===item.kind}]" role="button" tabindex="0" :aria-pressed="replacementFilter===item.kind" @click="replacementFilter=replacementFilter===item.kind?'all':item.kind" @keydown.enter="replacementFilter=replacementFilter===item.kind?'all':item.kind"><b>{{item.count}}</b> {{t(item.label)}}</span></div><div v-if="replacementCandidates.length" class="replacement-list"><button v-for="m in replacementVisible" :key="m.id" class="replacement-item" @click="go('movies');openMovie(m)"><PosterImage :src="m.poster" :alt="m.title||''"/><span class="replacement-info"><b>{{m.title}}</b><small>{{m.year||t('Год неизвестен')}} · {{m.resolution||t('Разрешение не указано')}} · {{m.video_codec||t('Кодек не указан')}}</small><span class="replacement-reasons"><span v-for="reason in m.reasons" :key="reason" :class="reasonKind(reason)">{{t(reason)}}</span></span></span><span class="replacement-arrow" aria-hidden="true">↗</span></button></div><p v-else class="no-data">{{ t('Кандидатов не найдено. Если библиотека ещё не синхронизирована, сначала запусти синхронизацию.') }}</p><div v-if="replacementPages>1" class="replacement-pager" :aria-label="t('Страницы кандидатов на замену')"><span>{{ t('Показаны') }} {{(replacementPage-1)*replacementPageSize+1}}–{{Math.min(replacementPage*replacementPageSize,replacementFiltered.length)}} {{ t('из') }} {{replacementFiltered.length}}</span><div><button type="button" :disabled="replacementPage===1" @click="replacementPage--" :aria-label="t('Предыдущая страница')">‹</button><span>{{replacementPage}} / {{replacementPages}}</span><button type="button" :disabled="replacementPage===replacementPages" @click="replacementPage++" :aria-label="t('Следующая страница')">›</button></div></div></section>
+  <div v-if="!dashboard?.has_cached_data" class="dash-note">{{ t('Для графиков по разрешению, кодекам и жанрам сначала нажми «Синхронизировать».') }}</div>
   <div class="dash-panels"><section v-for="group in [{key:'audio_codecs',title:t('Аудиокодеки')},{key:'audio_channels',title:t('Канальность аудио')},{key:'audio_languages',title:t('Языки аудиодорожек')}]" :key="group.key" v-reveal class="dash-panel"><div class="panel-heading"><h3>{{group.title}}</h3><span>{{ t('По данным Kodi') }}</span></div><div v-for="item in audioTop(group.key)" :key="item.name" class="bar-item"><div class="bar-label"><span>{{audioFormatLabel(item.name)}}</span><b>{{item.value}}</b></div><div class="bar-track"><div class="bar-fill codec-fill" :style="{width:100*item.value/maxValue(dashboard?.[group.key])+'%'}"></div></div></div><AudioOverflowPopover v-if="audioRest(group.key).length" :title="group.title" :label="group.key==='audio_codecs'?t('Все аудиокодеки'):group.key==='audio_channels'?t('Все каналы аудио'):t('Все языки дорожек')" :items="dashboard?.[group.key]||[]"/></section>
-    <section v-reveal class="dash-panel"><div class="panel-heading"><h3>{{ t('Разрешение видео') }}</h3><span>{{ t('Количество фильмов') }}</span></div><div v-for="item in dashboardResolutions" :key="item.name" class="bar-item dash-bar-action" role="button" tabindex="0" @click="dashboardToCatalog('resolution',item.name)" @keydown.enter="dashboardToCatalog('resolution',item.name)" @keydown.space.prevent="dashboardToCatalog('resolution',item.name)"><div class="bar-label"><span>{{t(item.name)}}</span><b>{{item.value}}</b></div><div class="bar-track"><div class="bar-fill resolution-fill" :style="{width:100*item.value/maxValue(dashboardResolutions)+'%'}"></div></div></div><p v-if="dashboardResolutions.length" class="resolution-low-note">{{ t('Низкое разрешение — обобщённая категория видео ниже Full HD (1080p) или с неустановленным разрешением. В каталоге такие записи обозначаются чипсом LC.') }}</p><p v-else class="no-data">{{ t('Нет данных') }}</p></section>
-    <section v-reveal class="dash-panel hdr-share-panel">
-      <div class="panel-heading"><h3>{{ t('HDR и Dolby Vision') }}</h3><span>DV: {{dashboard?.hdr_dv_total||0}} {{ t('· по видеофайлам') }}</span></div>
-      <template v-if="hdrTotal">
-        <div class="hdr-share-track" aria-hidden="true">
-          <span v-for="item in hdrSlices" :key="item.name" class="hdr-share-segment"
-            :class="{'is-dimmed':hdrHover!==null&&hdrHover!==item.index}"
-            :style="{flexGrow:item.value,backgroundColor:chartColors[item.index%chartColors.length]}"></span>
-        </div>
-        <div class="hdr-share-legend">
-          <button v-for="item in hdrSlices" :key="item.name" type="button" class="hdr-share-row"
-            @mouseenter="hdrHover=item.index" @mouseleave="hdrHover=null" @focus="hdrHover=item.index" @blur="hdrHover=null"
-            @click="dashboardToCatalog('hdr',item.name)">
-            <i aria-hidden="true" :style="{backgroundColor:chartColors[item.index%chartColors.length]}"></i>
-            <span>{{t(item.name)}}</span><strong>{{item.value}}</strong><small>{{hdrPercent.format(item.pct)}} %</small>
-          </button>
-        </div>
-      </template>
-      <p v-else class="rating-chart-empty">{{ t('В локальном каталоге пока нет данных о форматах видео') }}</p>
-    </section>
     <section v-reveal class="dash-panel"><div class="panel-heading"><h3>{{ t('Видеокодеки') }}</h3><span>{{ t('HEVC, H.264 и другие') }}</span></div><div v-for="item in dashboard?.codecs||[]" :key="item.name" class="bar-item dash-bar-action" role="button" tabindex="0" @click="dashboardToCatalog('codecs',item.name)" @keydown.enter="dashboardToCatalog('codecs',item.name)"><div class="bar-label"><span>{{t(item.name)}}</span><b>{{item.value}}</b></div><div class="bar-track"><div class="bar-fill codec-fill" :style="{width:100*item.value/maxValue(dashboard?.codecs)+'%'}"></div></div></div></section>
     <section v-reveal class="dash-panel dash-genre-panel"><div class="panel-heading"><h3>{{ t('Топ-10 жанров') }}</h3><span>{{ t('По фильмам · наведи на столбец') }}</span></div><div class="genre-column-chart" role="group" :aria-label="t('Количество фильмов по десяти наиболее частым жанрам')"><button v-for="item in dashboard?.genres||[]" :key="item.name" type="button" class="genre-column" @focus="showGenreTip($event,item.name,item.value)" @blur="hideGenreTip" :aria-label="genreLabel(item.name)+': '+item.value+t(' фильмов. Открыть каталог')" @click="dashboardToCatalog('genres',item.name)"><span class="genre-column-bar-area" @mouseenter="showGenreTip($event,item.name,item.value)" @mousemove="showGenreTip($event,item.name,item.value)" @mouseleave="hideGenreTip" @focusin="showGenreTip($event,item.name,item.value)" @focusout="hideGenreTip"><span class="genre-column-bar" :style="{height:100*item.value/maxValue(dashboard?.genres)+'%'}"></span></span><span class="genre-column-name">{{genreLabel(item.name)}}</span></button></div><p v-if="!dashboard?.genres?.length" class="no-data">{{ t('Нет данных о жанрах') }}</p></section>
     <section v-reveal class="dash-panel"><div class="panel-heading"><h3>{{ t('Годы выпуска') }}</h3><span>{{ t('По десятилетиям') }}</span></div><div class="vertical-chart"><div v-for="item in dashboard?.decades||[]" :key="item.name" class="vertical-col" :aria-label="decadeLabel(item.name)+': '+item.value+' '+movieCountWord(item.value)"><div class="vertical-track" @mouseenter="showGenreTip($event,item.name,item.value)" @mousemove="showGenreTip($event,item.name,item.value)" @mouseleave="hideGenreTip"><div :style="{height:100*item.value/maxValue(dashboard?.decades)+'%'}"></div></div><small>{{decadeLabel(item.name)}}</small></div></div></section>
   </div>
+
 </section><section v-else-if="section==='changelog'" class="changelog-page" :aria-label="t('Хронология изменений')"><div class="changelog-intro"><span class="changelog-kicker">KODI LIBRARY MANAGER</span><h2>{{ t('История обновлений') }}</h2><p>{{ t('Новые возможности, улучшения и исправления. Самая свежая версия — наверху.') }}</p><span class="changelog-total">{{releaseHistory.length}} {{ t('выпусков ·') }} {{portalVersion}} {{ t('актуальная') }}</span></div><div class="changelog-timeline"><article v-reveal v-for="(release,i) in visibleReleaseEntries" :key="release.version" class="changelog-entry" :class="{'changelog-current':i===0}"><div class="changelog-node" aria-hidden="true"></div><div class="changelog-card"><div class="changelog-card-head"><button type="button" class="changelog-version changelog-version-action" :aria-label="t('Открыть изменения версии ')+release.version" @click="openReleaseVersion(release.version)">{{release.version}}</button><span v-if="i===0" class="changelog-latest">{{ t('Актуальная версия') }}</span></div><div class="changelog-section-title"><span class="changelog-square" aria-hidden="true"></span><h3>{{t(release.title)}}</h3></div><div class="changelog-changes"><div v-for="(item,j) in release.changes.slice(0,releasePreviewLimit)" :key="j" class="changelog-change"><span class="change-type" :class="'change-'+releaseKind(item.kind)">{{t(releaseTypes[releaseKind(item.kind)])}}</span><span>{{t(item.text)}}</span></div></div><div v-if="release.changes.length>releasePreviewLimit" class="changelog-details"><button type="button" class="changelog-details-toggle" :aria-expanded="expandedReleaseNotes.includes(release.version)" :aria-controls="'release-notes-'+release.version" @click="toggleReleaseNotes(release.version)"><span>{{expandedReleaseNotes.includes(release.version)?t('Показать меньше'):t('Показать ещё (')+(release.changes.length-releasePreviewLimit)+')'}}</span><ChevronDown class="klm-icon" :size="17" :class="{'is-open':expandedReleaseNotes.includes(release.version)}" aria-hidden="true"/></button><div v-show="expandedReleaseNotes.includes(release.version)" :id="'release-notes-'+release.version" class="changelog-changes changelog-details-body"><div v-for="(item,j) in release.changes.slice(releasePreviewLimit)" :key="j" class="changelog-change"><span class="change-type" :class="'change-'+releaseKind(item.kind)">{{t(releaseTypes[releaseKind(item.kind)])}}</span><span>{{t(item.text)}}</span></div></div></div></div></article></div><div v-if="releaseHistory.length>10" class="changelog-more-actions"><button type="button" class="changelog-show-all" :aria-expanded="showAllReleaseHistory" @click="showAllReleaseHistory=!showAllReleaseHistory">{{showAllReleaseHistory?t('Свернуть историю'):t('Показать все')}} <span v-if="!showAllReleaseHistory">({{releaseHistory.length-10}})</span><ChevronDown class="klm-icon" :size="16" :class="{'is-open':showAllReleaseHistory}" aria-hidden="true" /></button></div></section><section v-else-if="isCollections && !selected" v-reveal class="collection-detail-page"><div v-if="collectionSelected" class="detail-actions collection-back-actions"><button @click="backToCollections">{{ t('← Все коллекции') }}</button></div><div class="catalog collections-section" :class="{'collection-open':!!collectionSelected}">
  <template v-if="!collectionSelected">
   <div class="toolbar"><input v-model="query" :placeholder="t('Поиск по названиям коллекций (от 3 символов)…')" :aria-label="t('Поиск по названиям коллекций')"><div v-if="view==='wall'" class="toolbar-sizes" role="group" :aria-label="t('Размер постеров коллекций')"><div class="size-switch"><button v-for="size in (['S','M','XL'] as const)" :key="size" :aria-label="t('Размер постеров: ')+size" :class="{chosen:wallSize===size}" :aria-pressed="wallSize===size" @click="setWallSize(size)"><Grid3X3 v-if="size==='S'" class="klm-icon" :size="17" aria-hidden="true" /><Grid2X2 v-else-if="size==='M'" class="klm-icon" :size="18" aria-hidden="true" /><Square v-else class="klm-icon" :size="19" aria-hidden="true" /></button></div></div><div class="switch view-switch" role="group" :aria-label="t('Режим просмотра коллекций')"><button :class="{chosen:view==='wall'}" @click="setView('wall')" :aria-label="t('Режим постеров')" :aria-pressed="view==='wall'"><LayoutGrid class="klm-icon" :size="18" aria-hidden="true" /></button><button :class="{chosen:view==='table'}" @click="setView('table')" :aria-label="t('Табличный режим')" :aria-pressed="view==='table'"><List class="klm-icon" :size="18" aria-hidden="true" /></button></div></div>
 
-  <div v-if="view==='table'" class="table-wrap catalog-table-reveal"><table class="catalog-table collections-table"><colgroup><col class="collection-number-col"/><col/><col class="collection-count-col"/><col class="collection-tech-col"/></colgroup><thead><tr><th>№</th><th>{{ t('Название коллекции') }}</th><th>{{ t('Фильмов') }}</th><th>{{ t('Видео / HDR') }}</th></tr></thead><tbody><tr v-table-reveal v-for="(c,i) in collections" :key="c.id" :data-klm-page="itemPage(i)" @click="openCollection(c)"><td>{{(loadedStartPage-1)*50+i+1}}</td><td class="name"><TitlePopover :title="c.title||t('Без названия')"/></td><td>{{c.movie_count}}<span v-if="Number(c.expected_count)>c.movie_count" class="collection-missing-count"> / {{c.expected_count}}</span></td><td><div class="collection-quality"><span v-for="chip in collectionResolutionChips(c)" :key="chip.label" class="quality-chip" :class="qualityClass(chip.label)">{{chip.text}}</span><span v-for="h in collectionHdr(c)" :key="h" class="tech hdr">{{h}}</span><span v-if="!collectionHdr(c).length" class="tech sdr">SDR</span></div></td></tr></tbody></table></div>
+  <div v-if="view==='table'" class="table-wrap catalog-table-reveal collections-table-wrap"><table class="catalog-table collections-table"><colgroup><col class="collection-number-col"/><col/><col class="collection-count-col"/><col class="collection-tech-col"/></colgroup><thead><tr><th>№</th><th>{{ t('Название коллекции') }}</th><th>{{ t('Фильмов') }}</th><th>{{ t('Видео / HDR') }}</th></tr></thead><tbody><tr v-table-reveal v-for="(c,i) in collections" :key="c.id" :data-klm-page="itemPage(i)" @click="openCollection(c)"><td>{{(loadedStartPage-1)*50+i+1}}</td><td class="name"><TitlePopover :title="c.title||t('Без названия')"/></td><td>{{c.movie_count}}<span v-if="Number(c.expected_count)>c.movie_count" class="collection-missing-count"> / {{c.expected_count}}</span></td><td><div class="collection-quality"><span v-for="chip in collectionResolutionChips(c)" :key="chip.label" class="quality-chip" :class="qualityClass(chip.label)">{{chip.text}}</span><span v-for="h in collectionHdr(c)" :key="h" class="tech hdr">{{h}}</span><span v-if="!collectionHdr(c).length" class="tech sdr">SDR</span></div></td></tr></tbody></table></div>
   <div v-else class="wall collection-wall" :class="'wall-'+wallSize.toLowerCase()"><article v-reveal v-for="(c,i) in collections" :key="c.id" :data-klm-page="itemPage(i)" @click="openCollection(c)" role="link" tabindex="0" @keydown.enter.self="openCollection(c)"><div class="poster"><PosterImage :src="c.poster" :alt="c.title||''"/><div class="poster-badges collection-poster-badges"><div v-if="collectionResolutionChips(c).length" class="collection-badge-row"><span v-for="chip in collectionResolutionChips(c)" :key="chip.label" class="resolution-tag" :class="chip.label==='4K'?'quality-4k':qualityClass(chip.label)">{{chip.text}}</span></div><div v-if="!collectionHdr(c).length" class="collection-badge-row"><span class="hdr-tag hdr-tag-sdr">SDR</span></div><div v-if="collectionHdrMain(c).length" class="collection-badge-row"><span v-for="h in collectionHdrMain(c)" :key="h" class="hdr-tag">{{h}}</span></div><div v-if="collectionHdrProfiles(c).length" class="collection-badge-row"><span v-for="h in collectionHdrProfiles(c)" :key="h" class="hdr-tag">{{h}}</span></div></div></div><WallTitle :title="c.title||t('Без названия')"/><small>{{c.movie_count}} {{movieCountWord(c.movie_count)}}<span v-if="Number(c.expected_count)>c.movie_count" class="collection-missing-count"> {{ t('· нет') }} {{Number(c.expected_count)-c.movie_count}} {{ t('из') }} {{c.expected_count}}</span></small></article></div>
 
   <div v-if="!collections.length&&!error&&!catalogLoading" class="no-results" role="status"><h3>{{effectiveSearchQuery()?t('Коллекции не найдены'):t('Коллекций пока нет')}}</h3><p>{{effectiveSearchQuery()?t('Попробуй другой запрос.'):t('Коллекции из двух и более фильмов появляются после синхронизации с Kodi.')}}</p></div>
@@ -1348,10 +1449,37 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
  <template v-else>
   <div class="collection-hero"><div class="collection-hero-backdrop" :class="{'is-visible':collectionBackdropReady}" :style="collectionBackdrop?{'--collection-backdrop':'url('+JSON.stringify(collectionBackdrop)+')'}:{}" aria-hidden="true"></div><span class="collection-hero-poster poster-frame"><PosterImage :src="collectionSelected.poster" :alt="collectionSelected.title||''" eager/></span><div><span class="detail-kind">{{ t('КОЛЛЕКЦИЯ KODI') }}</span><h2>{{collectionSelected.title}}</h2><p>{{collectionSelected.overview||t('Фильмы, объединённые в медиатеке Kodi')}}</p><strong>{{collectionSelected.movie_count}} {{movieCountWord(collectionSelected.movie_count)}} {{ t('в Kodi') }}</strong></div></div>
   <div class="collection-detail-toolbar toolbar"><div class="collection-detail-count">{{ t('В коллекции:') }} {{collectionSelected.movies.length}} {{ t('из') }} {{collectionSelected.movies.length}} <span class="collection-count-source">{{ t('по данным Kodi') }}</span></div><div v-if="view==='wall'" class="toolbar-sizes collection-detail-sizes" role="group" :aria-label="t('Размер постеров внутри коллекции')"><div class="size-switch"><button v-for="size in (['S','M','XL'] as const)" :key="size" :aria-label="t('Размер постеров внутри коллекции: ')+size" :class="{chosen:wallSize===size}" :aria-pressed="wallSize===size" @click="setWallSize(size)"><Grid3X3 v-if="size==='S'" class="klm-icon" :size="17" aria-hidden="true" /><Grid2X2 v-else-if="size==='M'" class="klm-icon" :size="18" aria-hidden="true" /><Square v-else class="klm-icon" :size="19" aria-hidden="true" /></button></div></div><div class="switch view-switch" role="group" :aria-label="t('Вид фильмов коллекции')"><button :class="{chosen:view==='wall'}" @click="setView('wall')" :aria-label="t('Постеры')" :aria-pressed="view==='wall'"><LayoutGrid class="klm-icon" :size="18" aria-hidden="true" /></button><button :class="{chosen:view==='table'}" @click="setView('table')" :aria-label="t('Таблица')" :aria-pressed="view==='table'"><List class="klm-icon" :size="18" aria-hidden="true" /></button></div></div>
-  <div v-if="view==='table'" class="table-wrap catalog-table-reveal"><table class="catalog-table collection-movies-table"><colgroup><col style="width:5%"/><col/><col style="width:6%"/><col style="width:13%"/><col style="width:16%"/><col style="width:16%"/><col style="width:11%"/><col style="width:10%"/></colgroup><thead><tr><th>№</th><th>{{ t('Название') }}</th><th>{{ t('Год') }}</th><th>{{ t('Разрешение') }}</th><th>HDR</th><th>{{ t('Видеокодек') }}</th><th>{{ t('Контейнер') }}</th><th>{{ t('Рейтинг') }}</th></tr></thead><tbody><tr v-table-reveal v-for="(m,i) in collectionSelected.movies" :key="m.id" @click="openCollectionMovie(m)"><td>{{i+1}}</td><td class="name">{{m.title}}</td><td>{{m.year||'—'}}</td><td><span v-if="m.resolution" class="quality-chip" :class="qualityClass(m.resolution)">{{qualityLabel(m.resolution)}}</span><span v-else>—</span></td><td><div class="table-badge-group"><span v-for="tag in hdrTags(m)" :key="tag" class="tech hdr">{{tag}}</span><span v-if="!hdrTags(m).length" class="tech sdr">SDR</span></div></td><td><div class="table-badge-group"><span v-for="tag in codecTags(m)" :key="tag" class="tech">{{tag}}</span><span v-if="!codecTags(m).length">—</span></div></td><td><span v-if="fileContainer(m)" class="tech">{{fileContainer(m)}}</span><span v-else>—</span></td><td><span class="klm-rating" :class="ratingTone(m.rating)"><component v-if="ratingLabel(m.rating)!=='—'" :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></td></tr></tbody></table></div>
-  <div v-else class="wall collection-movies-wall" :class="'wall-'+wallSize.toLowerCase()"><article v-reveal v-for="m in collectionSelected.movies" :key="m.id" @click="openCollectionMovie(m)" role="link" tabindex="0" @keydown.enter.self="openCollectionMovie(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><div class="poster-badges"><span v-if="m.resolution" class="resolution-tag" :class="m.resolution==='4K'?'quality-4k':qualityClass(m.resolution)">{{qualityLabel(m.resolution)}}</span><span v-if="showSdrTag(m)" class="hdr-tag hdr-tag-sdr">SDR</span><span v-for="h in hdrTags(m)" :key="h" class="hdr-tag">{{h}}</span></div><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></div><WallTitle :title="m.title||t('Без названия')"/><small>{{m.year||'—'}}</small></article></div>
+  <div v-if="view==='table'" class="table-wrap catalog-table-reveal collection-movies-table-wrap"><table class="catalog-table collection-movies-table"><colgroup><col style="width:5%"/><col/><col style="width:6%"/><col style="width:13%"/><col style="width:13%"/><col style="width:13%"/><col style="width:10%"/><col style="width:9%"/><col style="width:9%"/></colgroup><thead><tr><th>№</th><th>{{ t('Название') }}</th><th>{{ t('Год') }}</th><th>{{ t('Разрешение') }}</th><th>HDR</th><th>{{ t('Видеокодек') }}</th><th>{{ t('Контейнер') }}</th><th>{{ t('Рейтинг') }}</th><th>{{t('Озвучки')}}</th></tr></thead><tbody><template v-for="(m,i) in collectionSelected.movies" :key="m.id"><tr v-table-reveal @click="openCollectionMovie(m)"><td>{{i+1}}</td><td class="name">{{m.title}}</td><td>{{m.year||'—'}}</td><td><span v-if="m.resolution" class="quality-chip" :class="qualityClass(m.resolution)">{{qualityLabel(m.resolution)}}</span><span v-else>—</span></td><td><div class="table-badge-group"><span v-for="tag in hdrTags(m)" :key="tag" class="tech hdr">{{tag}}</span><span v-if="!hdrTags(m).length" class="tech sdr">SDR</span></div></td><td><div class="table-badge-group"><span v-for="tag in codecTags(m)" :key="tag" class="tech">{{tag}}</span><span v-if="!codecTags(m).length">—</span></div></td><td><span v-if="fileContainer(m)" class="tech">{{fileContainer(m)}}</span><span v-else>—</span></td><td><span class="klm-rating" :class="ratingTone(m.rating)"><component v-if="ratingLabel(m.rating)!=='—'" :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></td>
+   <td><button class="tech dubbing-expand-trigger dubbing-wall-style" type="button" :aria-label="t('Озвучек: ')+(m.dubbing_count??0)"
+     :aria-expanded="expandedDubbing==='movie:'+m.id" @click.stop="expandDubbing(m)">
+    <AudioLines class="klm-icon" :size="14" aria-hidden="true"/> {{m.dubbing_count??0}}
+    <ChevronDown :size="13" aria-hidden="true"/>
+   </button></td></tr>
+   <tr v-if="expandedDubbing==='movie:'+m.id" class="inline-dubbing-row" :class="{'is-closing':closingDubbing==='movie:'+m.id}" @click.stop>
+    <td colspan="9"><div class="inline-dubbing-content">
+     <p v-if="expandedDubbingLoading" class="muted" role="status">{{t('Загрузка озвучек…')}}</p>
+     <div v-else-if="!expandedDubbingRows.length" class="dubbing-empty">
+      <div class="dubbing-empty-icon" aria-hidden="true">♫</div>
+      <strong>{{t('Озвучки пока не добавлены')}}</strong>
+      <button class="primary" type="button" @click.stop="openDubbingEditorFromTable(m)">{{t('＋ Добавить озвучки')}}</button>
+     </div>
+     <table v-else class="dubbing-table inline-dubbing-table">
+      <thead><tr><th scope="col">{{t('Озвучки')}}</th></tr></thead>
+      <tbody><tr><td><SeasonDubbingChips :names="expandedDubbingRows" show-all/></td></tr></tbody>
+     </table>
+    </div></td>
+   </tr></template></tbody></table></div>
+  <div v-else class="wall collection-movies-wall" :class="'wall-'+wallSize.toLowerCase()"><article v-reveal v-for="m in collectionSelected.movies" :key="m.id" @click="openCollectionMovie(m)" role="link" tabindex="0" @keydown.enter.self="openCollectionMovie(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><div class="poster-badges"><span v-if="m.resolution" class="resolution-tag" :class="m.resolution==='4K'?'quality-4k':qualityClass(m.resolution)">{{qualityLabel(m.resolution)}}</span><span v-if="showSdrTag(m)" class="hdr-tag hdr-tag-sdr">SDR</span><span v-for="h in hdrTags(m)" :key="h" class="hdr-tag">{{h}}</span></div><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span><PosterDubbingBadge :count="m.dubbing_count"/></div><WallTitle :title="m.title||t('Без названия')"/><small>{{m.year||'—'}}</small></article></div>
  </template>
-</div></section><section v-else-if="!hasLocal&&!selected" class="empty"><h2>{{ t('Каталог ещё не синхронизирован') }}</h2><button class="primary" @click="doSync">{{ t('Загрузить фильмы') }}</button></section><section v-else-if="!selected" class="catalog"><div class="toolbar"><input v-model="query" :placeholder="isSeries?t('Поиск по названиям сериалов…'):section==='new'?t('Поиск по новинкам…'):section==='watching'?t('Поиск по просматриваемому…'):section==='cartoons'?t('Поиск по названиям мультфильмов…'):t('Поиск по названиям фильмов…')" :aria-label="t('Поиск по названию')"><div v-if="view==='wall'" class="toolbar-sizes" role="group" :aria-label="t('Размер постеров')"><div class="size-switch"><button v-for="size in (['S','M','XL'] as const)" :key="size" :aria-label="t('Размер постеров: ')+size" :class="{chosen:wallSize===size}" :aria-pressed="wallSize===size" @click="setWallSize(size)"><Grid3X3 v-if="size==='S'" class="klm-icon" :size="17" aria-hidden="true" /><Grid2X2 v-else-if="size==='M'" class="klm-icon" :size="18" aria-hidden="true" /><Square v-else class="klm-icon" :size="19" aria-hidden="true" /></button></div></div><div class="switch view-switch" role="group" :aria-label="t('Режим просмотра')"><button :class="{chosen:view==='wall'}" @click="setView('wall')" :aria-label="t('Режим постеров')" :aria-pressed="view==='wall'"><LayoutGrid class="klm-icon" :size="18" aria-hidden="true" /></button><button :class="{chosen:view==='table'}" @click="setView('table')" :aria-label="t('Режим таблицы')" :aria-pressed="view==='table'"><List class="klm-icon" :size="18" aria-hidden="true" /></button></div></div><div v-if="!smartMode&&section!=='anime'" class="chips catalog-filter-groups"><div class="filter-extra"><button v-for="c in qualityFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div><span v-if="section!=='anime'" class="filter-divider" aria-hidden="true"></span><div v-if="section!=='anime'" class="filter-extra tech-filters" :aria-label="t('Динамический диапазон')"><button v-for="c in hdrFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div><span v-if="visibleCodecFilters.length" class="filter-divider" aria-hidden="true"></span><div v-if="visibleCodecFilters.length" class="filter-extra tech-filters" :aria-label="t('Видеокодек')"><button v-for="c in visibleCodecFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div><div class="catalog-filter-actions"><div v-if="canFilterDuplicates" class="duplicate-filter-group"><span class="filter-divider" aria-hidden="true"></span><button type="button" class="chip" :class="{chosen:duplicatesActive}" :aria-pressed="duplicatesActive" @click="toggleChip('duplicates')">{{ t('Дубликаты') }}</button><span class="filter-divider" aria-hidden="true"></span></div><button class="chip clear-chip reset-text" @click="clearFilters" :title="t('Сбросить фильтры')">{{ t('Сбросить') }}</button></div></div><div v-if="view==='table'" ref="catalogueTableWrap" class="table-wrap catalog-table-reveal"><table class="catalog-table catalog-table-stable" :class="{'series-catalog-table':isSeries,'genre-smart-table':['anime','cartoons'].includes(section)}"><colgroup><col v-for="k in visibleCatalogColumns" :key="k" :class="'catalog-col-'+k" :style="{width:catalogColumnWidths[k]}" /><col v-if="showSeasonColumn" :style="{width:catalogColumnWidths.seasons}"/><col v-if="showEpisodeColumn" :style="{width:catalogColumnWidths.episodes}"/><col v-if="showDubbingColumn" :style="{width:catalogColumnWidths.dubbings}"/></colgroup><thead><tr><th v-for="k in visibleCatalogColumns" :key="k" :aria-sort="['title','rating','year','resolution'].includes(k)&&sortField===k?(sortDesc?'descending':'ascending'):'none'"><span class="th-inner" :class="{'hdr-column-head':k==='hdr','genre-column-head':k==='genres','catalog-container-head':k==='container'}"><SeasonHeadingPopover v-if="k==='container'&&isSeries"/><span v-else class="catalog-header-label">{{t(definitions[k])}}</span><button v-if="['title','rating','resolution'].includes(k)" class="table-sort-control" :aria-label="t('Сортировать: ')+t(definitions[k])" @click="sortTableBy(k)"><component :is="sortField===k?(sortDesc?ArrowDown:ArrowUp):ArrowDownUp" class="klm-icon" :size="16" aria-hidden="true" /></button><span v-if="k==='year'||k==='genres'" class="table-filter-popover" :class="{'filter-is-open':openTableFilter===k,'filter-is-active':k==='year'?!!selectedYear:(isSeries?!!seriesGenre:!!movieGenre)}" @click.stop><button class="table-filter-trigger" :aria-label="t('Фильтровать: ')+t(definitions[k])" :aria-expanded="openTableFilter===k" @click="toggleTableFilter(k as 'year'|'genres')"><ListFilter class="klm-icon" :size="18" aria-hidden="true" /></button><span v-if="openTableFilter===k" class="table-filter-panel"><span class="table-filter-panel-title">{{ t('Фильтр ·') }} {{t(definitions[k])}}</span><div v-if="k==='year'" class="year-sort-options" role="group" :aria-label="t('Сортировка по году')"><button type="button" :class="{chosen:sortField==='year'&&sortDesc}" @click="sortTableYear(true)"><ArrowDown class="klm-icon" :size="15" aria-hidden="true" /> {{ t('Сначала новые') }}</button><button type="button" :class="{chosen:sortField==='year'&&!sortDesc}" @click="sortTableYear(false)"><ArrowUp class="klm-icon" :size="15" aria-hidden="true" /> {{ t('Сначала старые') }}</button></div><DarkSelect v-if="k==='year'" v-model="selectedYear" :label="t('Год')" :options="[{value:'',label:t('Все годы')},...(isSeries?seriesYears:movieYears).map(y=>({value:String(y),label:String(y)}))]" @update:modelValue="applyTableFilter"/><DarkSelect v-else-if="isSeries" v-model="seriesGenre" :label="t('Жанр')" :options="[{value:'',label:t('Все жанры')},...seriesGenreOptions.map(g=>({value:g,label:genreLabel(g)}))]" @update:modelValue="applyTableFilter"/><DarkSelect v-else v-model="movieGenre" :label="t('Жанр')" :options="[{value:'',label:t('Все жанры')},...movieGenres.map(g=>({value:g,label:genreLabel(g)}))]" @update:modelValue="applyTableFilter"/><button class="table-filter-reset" @click="resetTableFilter(k as 'year'|'genres')">{{ t('Сбросить фильтр') }}</button></span></span></span></th><th v-if="showSeasonColumn"><span class="th-inner">{{ t('Сезонов') }}</span></th><th v-if="showEpisodeColumn"><span class="th-inner">{{ t('Серий') }}</span></th><th v-if="showDubbingColumn"><span class="th-inner">{{ t('Озвучки') }}</span></th></tr></thead><tbody><template v-for="(m,i) in sortedCatalogItems" :key="m.id"><tr v-table-reveal :data-klm-page="itemPage(i)" @click="isSeries?openShow(m):openMovie(m)"><td v-for="k in visibleCatalogColumns" :key="k" :class="{name:k==='title','hdr-column-cell':k==='hdr','genre-column-cell':k==='genres'}"><template v-if="k==='container'"><template v-if="isSeries">{{m.seasons_count??0}} / {{m.episodes_count??0}}</template><span v-else-if="fileContainer(m)" class="tech">{{fileContainer(m)}}</span><span v-else>—</span></template><template v-else-if="k==='video'"><div class="table-badge-group"><span v-for="c in codecTags(m)" :key="c" class="tech">{{c}}</span><span v-if="!codecTags(m).length">—</span></div></template><template v-else-if="k==='hdr'"><div class="table-badge-group"><span v-for="h in hdrTags(m)" :key="h" class="tech hdr">{{h}}</span><span v-if="!hdrTags(m).length" class="tech sdr">SDR</span></div></template><template v-else-if="k==='resolution'"><span v-if="m.resolution" class="quality-chip" :class="resolutionChipClass(m)">{{isSeries?resolutionChipLabel(m):qualityLabel(m.resolution)}}</span><span v-else>—</span></template><template v-else-if="k==='genres'"><GenreOverflow :genres="m.genres"/></template><template v-else-if="k==='title'"><TitlePopover :title="m.title||t('Без названия')"/></template><template v-else-if="k==='rating'"><span class="klm-rating" :class="ratingTone(m.rating)"><component v-if="ratingLabel(m.rating)!=='—'" :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></template><template v-else>{{value(m,k,i)}}</template></td><td v-if="showSeasonColumn">{{m.seasons_count??0}}</td><td v-if="showEpisodeColumn">{{m.episodes_count??0}}</td><td v-if="showDubbingColumn"><button class="tech dubbing-expand-trigger dubbing-wall-style" :aria-expanded="expandedDubbing===(isSeries?'series:':'movie:')+m.id" @click.stop="expandDubbing(m)"><AudioLines class="klm-icon" :size="14" aria-hidden="true" /> {{isSeries?(m.dubbing_label??'0'):(m.dubbing_count??0)}} <ChevronDown class="klm-icon" :size="14" aria-hidden="true" /></button></td></tr><tr v-if="showDubbingColumn&&expandedDubbing===(isSeries?'series:':'movie:')+m.id" :class="{'is-closing':closingDubbing===(isSeries?'series:':'movie:')+m.id}" class="inline-dubbing-row" @click.stop><td :colspan="catalogueLayout.visible.size"><div class="inline-dubbing-content"><p v-if="expandedDubbingLoading">{{ t('Загрузка озвучек…') }}</p><div v-else-if="!expandedDubbingRows.length" class="dubbing-empty inline-dubbing-empty">
+</div></section><section v-else-if="!hasLocal&&!selected" class="empty"><h2>{{ t('Каталог ещё не синхронизирован') }}</h2><button class="primary" @click="doSync">{{ t('Загрузить фильмы') }}</button></section><section v-else-if="!selected" class="catalog"><div class="toolbar"><input v-model="query" :placeholder="isSeries?t('Поиск по названиям сериалов…'):section==='new'?t('Поиск по новинкам…'):section==='watching'?t('Поиск по просматриваемому…'):section==='cartoons'?t('Поиск по названиям мультфильмов…'):t('Поиск по названиям фильмов…')" :aria-label="t('Поиск по названию')"><div v-if="view==='wall'" class="toolbar-sizes" role="group" :aria-label="t('Размер постеров')"><div class="size-switch"><button v-for="size in (['S','M','XL'] as const)" :key="size" :aria-label="t('Размер постеров: ')+size" :class="{chosen:wallSize===size}" :aria-pressed="wallSize===size" @click="setWallSize(size)"><Grid3X3 v-if="size==='S'" class="klm-icon" :size="17" aria-hidden="true" /><Grid2X2 v-else-if="size==='M'" class="klm-icon" :size="18" aria-hidden="true" /><Square v-else class="klm-icon" :size="19" aria-hidden="true" /></button></div></div><div class="switch view-switch" role="group" :aria-label="t('Режим просмотра')"><button :class="{chosen:view==='wall'}" @click="setView('wall')" :aria-label="t('Режим постеров')" :aria-pressed="view==='wall'"><LayoutGrid class="klm-icon" :size="18" aria-hidden="true" /></button><button :class="{chosen:view==='table'}" @click="setView('table')" :aria-label="t('Режим таблицы')" :aria-pressed="view==='table'"><List class="klm-icon" :size="18" aria-hidden="true" /></button></div></div><div v-if="!smartMode&&section!=='anime'" class="chips catalog-filter-groups">
+ <div class="filter-extra"><button v-for="c in qualityFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div>
+ <div class="filter-extra tech-filters filter-group-separated" :aria-label="t('Динамический диапазон')"><button v-for="c in hdrFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div>
+ <div v-if="visibleCodecFilters.length" class="filter-extra tech-filters filter-group-separated" :aria-label="t('Видеокодек')"><button v-for="c in visibleCodecFilters" :key="c.id" class="chip" :class="{chosen:active.includes(c.id)}" @click="toggleChip(c.id)">{{c.label}}</button></div>
+ <div class="catalog-filter-actions">
+  <div v-if="canFilterDuplicates" class="filter-group-separated"><button type="button" class="chip" :class="{chosen:duplicatesActive}" :aria-pressed="duplicatesActive" @click="toggleChip('duplicates')">{{t('Дубликаты')}}</button></div>
+  <div class="filter-group-separated"><button class="chip clear-chip reset-text" @click="clearFilters" :title="t('Сбросить фильтры')">{{t('Сбросить')}}</button></div>
+ </div>
+</div><div v-if="view==='table'" ref="catalogueTableWrap" class="table-wrap catalog-table-reveal"><table class="catalog-table catalog-table-stable" :class="{'series-catalog-table':isSeries,'genre-smart-table':['anime','cartoons'].includes(section)}"><colgroup><col v-for="k in visibleCatalogColumns" :key="k" :class="'catalog-col-'+k" :style="{width:catalogColumnWidths[k]}" /><col v-if="showSeasonColumn" :style="{width:catalogColumnWidths.seasons}"/><col v-if="showEpisodeColumn" :style="{width:catalogColumnWidths.episodes}"/><col v-if="showDubbingColumn" :style="{width:catalogColumnWidths.dubbings}"/></colgroup><thead><tr><th v-for="k in visibleCatalogColumns" :key="k" :aria-sort="['title','rating','year','resolution'].includes(k)&&sortField===k?(sortDesc?'descending':'ascending'):'none'"><span class="th-inner" :class="{'hdr-column-head':k==='hdr','genre-column-head':k==='genres','catalog-container-head':k==='container'}"><SeasonHeadingPopover v-if="k==='container'&&isSeries"/><span v-else class="catalog-header-label">{{t(definitions[k])}}</span><button v-if="['title','rating','resolution'].includes(k)" class="table-sort-control" :aria-label="t('Сортировать: ')+t(definitions[k])" @click="sortTableBy(k)"><component :is="sortField===k?(sortDesc?ArrowDown:ArrowUp):ArrowDownUp" class="klm-icon" :size="16" aria-hidden="true" /></button><span v-if="k==='year'||k==='genres'" class="table-filter-popover" :class="{'filter-is-open':openTableFilter===k,'filter-is-active':k==='year'?!!selectedYear:(isSeries?!!seriesGenre:!!movieGenre)}" @click.stop><button class="table-filter-trigger" :aria-label="t('Фильтровать: ')+t(definitions[k])" :aria-expanded="openTableFilter===k" @click="toggleTableFilter(k as 'year'|'genres')"><ListFilter class="klm-icon" :size="18" aria-hidden="true" /></button><span v-if="openTableFilter===k" class="table-filter-panel"><span class="table-filter-panel-title">{{ t('Фильтр ·') }} {{t(definitions[k])}}</span><div v-if="k==='year'" class="year-sort-options" role="group" :aria-label="t('Сортировка по году')"><button type="button" :class="{chosen:sortField==='year'&&sortDesc}" @click="sortTableYear(true)"><ArrowDown class="klm-icon" :size="15" aria-hidden="true" /> {{ t('Сначала новые') }}</button><button type="button" :class="{chosen:sortField==='year'&&!sortDesc}" @click="sortTableYear(false)"><ArrowUp class="klm-icon" :size="15" aria-hidden="true" /> {{ t('Сначала старые') }}</button></div><DarkSelect v-if="k==='year'" v-model="selectedYear" :label="t('Год')" :options="[{value:'',label:t('Все годы')},...(isSeries?seriesYears:movieYears).map(y=>({value:String(y),label:String(y)}))]" @update:modelValue="applyTableFilter"/><DarkSelect v-else-if="isSeries" v-model="seriesGenre" :label="t('Жанр')" :options="[{value:'',label:t('Все жанры')},...seriesGenreOptions.map(g=>({value:g,label:genreLabel(g)}))]" @update:modelValue="applyTableFilter"/><DarkSelect v-else v-model="movieGenre" :label="t('Жанр')" :options="[{value:'',label:t('Все жанры')},...movieGenres.map(g=>({value:g,label:genreLabel(g)}))]" @update:modelValue="applyTableFilter"/><button class="table-filter-reset" @click="resetTableFilter(k as 'year'|'genres')">{{ t('Сбросить фильтр') }}</button></span></span></span></th><th v-if="showSeasonColumn"><span class="th-inner">{{ t('Сезонов') }}</span></th><th v-if="showEpisodeColumn"><span class="th-inner">{{ t('Серий') }}</span></th><th v-if="showDubbingColumn"><span class="th-inner">{{ t('Озвучки') }}</span></th></tr></thead><tbody><template v-for="(m,i) in sortedCatalogItems" :key="m.id"><tr v-table-reveal :data-klm-page="itemPage(i)" @click="isSeries?openShow(m):openMovie(m)"><td v-for="k in visibleCatalogColumns" :key="k" :class="{name:k==='title','hdr-column-cell':k==='hdr','genre-column-cell':k==='genres'}"><template v-if="k==='container'"><template v-if="isSeries">{{m.seasons_count??0}} / {{m.episodes_count??0}}</template><span v-else-if="fileContainer(m)" class="tech">{{fileContainer(m)}}</span><span v-else>—</span></template><template v-else-if="k==='video'"><div class="table-badge-group"><span v-for="c in codecTags(m)" :key="c" class="tech">{{c}}</span><span v-if="!codecTags(m).length">—</span></div></template><template v-else-if="k==='hdr'"><div class="table-badge-group"><span v-for="h in hdrTags(m)" :key="h" class="tech hdr">{{h}}</span><span v-if="!hdrTags(m).length" class="tech sdr">SDR</span></div></template><template v-else-if="k==='resolution'"><span v-if="m.resolution" class="quality-chip" :class="resolutionChipClass(m)">{{isSeries?resolutionChipLabel(m):qualityLabel(m.resolution)}}</span><span v-else>—</span></template><template v-else-if="k==='genres'"><GenreOverflow :genres="m.genres"/></template><template v-else-if="k==='title'"><TitlePopover :title="m.title||t('Без названия')"/></template><template v-else-if="k==='rating'"><span class="klm-rating" :class="ratingTone(m.rating)"><component v-if="ratingLabel(m.rating)!=='—'" :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></template><template v-else>{{value(m,k,i)}}</template></td><td v-if="showSeasonColumn">{{m.seasons_count??0}}</td><td v-if="showEpisodeColumn">{{m.episodes_count??0}}</td><td v-if="showDubbingColumn"><button class="tech dubbing-expand-trigger dubbing-wall-style" :aria-label="t(isSeries?'Озвучек по сезонам: ':'Озвучек: ')+(m.dubbing_label??m.dubbing_count??0)" :aria-expanded="expandedDubbing===(isSeries?'series:':'movie:')+m.id" @click.stop="expandDubbing(m)"><AudioLines class="klm-icon" :size="14" aria-hidden="true" /> {{isSeries?(m.dubbing_label??'0'):(m.dubbing_count??0)}} <ChevronDown class="klm-icon" :size="14" aria-hidden="true" /></button></td></tr><tr v-if="showDubbingColumn&&expandedDubbing===(isSeries?'series:':'movie:')+m.id" :class="{'is-closing':closingDubbing===(isSeries?'series:':'movie:')+m.id}" class="inline-dubbing-row" @click.stop><td :colspan="catalogueLayout.visible.size"><div class="inline-dubbing-content"><p v-if="expandedDubbingLoading">{{ t('Загрузка озвучек…') }}</p><div v-else-if="!expandedDubbingRows.length" class="dubbing-empty inline-dubbing-empty">
   <div class="dubbing-empty-icon" aria-hidden="true">♫</div>
   <strong>{{ t('Озвучки пока не добавлены') }}</strong>
   <p>{{isSeries?t('У этого сериала есть звуковые дорожки, но их названия ещё не внесены в каталог.'):t('У этого фильма есть звуковые дорожки, но их названия ещё не внесены в каталог.')}}</p>
@@ -1365,7 +1493,7 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
     </tr>
   </tbody>
   <tbody v-else><tr><td><SeasonDubbingChips :names="expandedDubbingRows" show-all/></td></tr></tbody>
-</table></div></td></tr></template></tbody></table></div><div v-else><div class="wall" :class="'wall-'+wallSize.toLowerCase()"><article v-reveal v-for="(m,i) in isSeries?shows:movies" :key="m.id" :data-klm-page="itemPage(i)" @click="isSeries?openShow(m):openMovie(m)" role="link" tabindex="0" @keydown.enter.self="isSeries?openShow(m):openMovie(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><div class="poster-badges"><span v-if="isSeries?!!m.resolution:(m.resolution==='4K'||m.resolution==='1080p')" class="resolution-tag" :class="isSeries?resolutionChipClass(m):(m.resolution==='4K'?'quality-4k':'quality-normal')">{{isSeries?resolutionChipLabel(m):m.resolution}}</span><span v-if="showSdrTag(m)" class="hdr-tag hdr-tag-sdr">SDR</span><span v-for="tag in (isSeries?[]:hdrTags(m))" :key="tag" class="hdr-tag">{{tag}}</span></div><span v-if="isSeries&&Number(m.dubbing_count||0)>0" class="poster-dubbing" :aria-label="t('Озвучек: ')+m.dubbing_label"><AudioLines class="klm-icon" :size="14" aria-hidden="true" />{{m.dubbing_label||m.dubbing_count}}</span><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></div><WallTitle :title="m.title||t('Без названия')"/><small>{{m.year||'—'}}</small></article></div></div><div v-if="duplicatesActive&&(isSeries?shows:movies).length===0&&!error&&!catalogLoading" class="no-results" role="status">
+</table></div></td></tr></template></tbody></table></div><div v-else><div class="wall" :class="'wall-'+wallSize.toLowerCase()"><article v-reveal v-for="(m,i) in isSeries?shows:movies" :key="m.id" :data-klm-page="itemPage(i)" @click="isSeries?openShow(m):openMovie(m)" role="link" tabindex="0" @keydown.enter.self="isSeries?openShow(m):openMovie(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><div class="poster-badges"><span v-if="isSeries?!!m.resolution:(m.resolution==='4K'||m.resolution==='1080p')" class="resolution-tag" :class="isSeries?resolutionChipClass(m):(m.resolution==='4K'?'quality-4k':'quality-normal')">{{isSeries?resolutionChipLabel(m):m.resolution}}</span><span v-if="showSdrTag(m)" class="hdr-tag hdr-tag-sdr">SDR</span><span v-for="tag in (isSeries?[]:hdrTags(m))" :key="tag" class="hdr-tag">{{tag}}</span></div><PosterDubbingBadge :count="m.dubbing_count" :label="m.dubbing_label"/><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></div><WallTitle :title="m.title||t('Без названия')"/><small>{{m.year||'—'}}</small></article></div></div><div v-if="duplicatesActive&&(isSeries?shows:movies).length===0&&!error&&!catalogLoading" class="no-results" role="status">
  <template v-if="duplicatesScanning"><h3>{{ t('Ищем дубликаты…') }}</h3></template>
  <template v-else>
   <CopyX class="no-results-art" :size="88" :stroke-width="1.5" aria-hidden="true"/>
@@ -1374,17 +1502,16 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
   <button type="button" @click="resetDuplicateFilters">{{ t('Сбросить фильтры') }}</button>
  </template>
 </div><div v-else-if="(isSeries?shows:movies).length===0&&!error&&!catalogLoading" class="no-results" role="status"><svg class="no-results-art" viewBox="0 0 164 164" width="164" height="164" fill="none" aria-hidden="true"><circle cx="70" cy="70" r="44" stroke="currentColor" stroke-width="7"/><path d="M102 103L139 140" stroke="currentColor" stroke-width="9" stroke-linecap="round"/><path d="M55 70h30" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><circle cx="70" cy="70" r="57" stroke="currentColor" stroke-opacity=".18" stroke-width="2" stroke-dasharray="5 9"/></svg><h3>{{section==='new'?t('Новинок пока нет'):t('Ничего не найдено')}}</h3><p>{{section==='new'?t('В Kodi пока нет новых фильмов и сериалов в списке недавно добавленного.'):t('Попробуй убрать один из фильтров или изменить поисковый запрос.')}}</p><button v-if="section==='new'" @click="go('movies')">{{ t('Перейти в фильмы') }}</button><button v-else @click="clearFilters">{{ t('Сбросить фильтры') }}</button></div><div v-if="!selected&&!collectionSelected" :ref="setAutoPageElement" class="catalog-auto-sentinel" aria-hidden="true"></div><div class="pagination pagination-count-only"><span>{{isSeries?showTotal:total}} {{isSeries?t('сериалов'):t('фильмов')}}</span></div></section><section v-if="selected" class="detail-page"><div class="detail-actions"><button @click="backToCatalog">{{ t('← Назад в каталог') }}</button><div class="detail-navigation"><button :disabled="detailIndex<=0" @click="navigateDetail(-1)">{{ t('← Предыдущий') }}</button><button :disabled="detailIndex>=detailItems.length-1" @click="navigateDetail(1)">{{ t('Следующий →') }}</button></div></div>
-<section class="media-detail detail-swap" :key="detailType+'-'+selected.id"><div v-reveal class="media-cover"><FadeBackdrop :src="selected.fanart"/><span class="media-poster poster-frame"><PosterImage :src="selected.poster" :alt="selected.title||''" eager/></span><div class="media-head"><span class="detail-kind">{{detailType==='series'?t('СЕРИАЛ'):t('ФИЛЬМ')}}</span><h2>{{selected.title}}</h2><div class="media-meta"><span v-if="selected.year">{{selected.year}}</span><span v-if="selected.age_rating" class="age-rating" :title="t('Возрастная классификация Kodi: ')+selected.age_rating">{{selected.age_rating}}</span><span v-if="selected.rating" class="media-score klm-rating" :class="ratingTone(selected.rating)"><component :is="ratingIcon(selected.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(selected.rating)}}</span><span v-if="selected.runtime">{{formatRuntime(selected.runtime)}}</span><span v-if="mediaQualityTags(selected).length" class="media-meta-divider" aria-hidden="true"></span><span v-if="mediaQualityTags(selected).length" class="media-meta-tags"><span v-for="tag in mediaQualityTags(selected)" :key="tag" class="media-quality-chip" :class="{'media-quality-low':tag==='LC','fr-badge-host':detailBadgeStyle!=='standard'&&!!frBadgeUrl(tag)}">
- <img v-if="frBadgeUrl(tag)" :src="frBadgeUrl(tag)" :alt="tag" class="fr-badge-image" @error="($event.target as HTMLImageElement).parentElement?.classList.remove('fr-badge-host')"/>
- <span class="fr-badge-label">{{tag}}</span></span></span><span v-if="detailType==='movie'&&fileContainer(selected)" class="media-meta-divider" aria-hidden="true"></span><span v-if="detailType==='movie'&&fileContainer(selected)" class="media-quality-chip" :class="{'fr-badge-host':detailBadgeStyle!=='standard'&&!!frBadgeUrl(fileContainer(selected))}">
- <img v-if="frBadgeUrl(fileContainer(selected))" :src="frBadgeUrl(fileContainer(selected))" :alt="fileContainer(selected)" class="fr-badge-image" @error="($event.target as HTMLImageElement).parentElement?.classList.remove('fr-badge-host')"/>
- <span class="fr-badge-label">{{fileContainer(selected)}}</span></span><span v-if="selected.seasons">{{seriesSeasonCount(selected)}} {{ t('сезонов ·') }} {{seriesEpisodeCount(selected)}} {{ t('серий') }}</span>
+<section class="media-detail detail-swap" :key="detailType+'-'+selected.id"><div v-reveal class="media-cover"><FadeBackdrop :src="selected.fanart"/><span class="media-poster poster-frame"><PosterImage :src="selected.poster" :alt="selected.title||''" eager/></span><div class="media-head"><span class="detail-kind">{{detailType==='series'?t('СЕРИАЛ'):t('ФИЛЬМ')}}</span><h2>{{selected.title}}</h2><div class="media-meta"><span v-if="selected.year">{{selected.year}}</span><span v-if="selected.age_rating" class="age-rating" :title="t('Возрастная классификация Kodi: ')+selected.age_rating">{{selected.age_rating}}</span><span v-if="selected.rating" class="media-score klm-rating" :class="ratingTone(selected.rating)"><component :is="ratingIcon(selected.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(selected.rating)}}</span><span v-if="selected.runtime">{{formatRuntime(selected.runtime)}}</span><span v-if="mediaQualityTags(selected).length" class="media-meta-tags">
+ <MediaQualityBadge v-for="tag in mediaQualityTags(selected)" :key="tag" :label="tag" :image="frBadgeUrl(tag)"/>
+ </span><span v-if="detailType==='movie'&&fileContainer(selected)" class="media-meta-divider" aria-hidden="true"></span>
+ <MediaQualityBadge v-if="detailType==='movie'&&fileContainer(selected)" :label="fileContainer(selected)" :image="frBadgeUrl(fileContainer(selected))"/><span v-if="selected.seasons">{{seriesSeasonCount(selected)}} {{ t('сезонов ·') }} {{seriesEpisodeCount(selected)}} {{ t('серий') }}</span>
 
- </div><div class="genre-tags"><span v-for="genre in String(selected.genres||'').split(/[,/]/).map((x:string)=>x.trim()).filter(Boolean)" :key="genre">{{genreLabel(genre)}}</span></div><p class="media-synopsis">{{selected.plot||t('Описание отсутствует в Kodi')}}</p><div v-if="(detailType==='movie'&&selected.file_path)||(detailType==='series'&&seriesLocation(selected))" class="media-file-path klm-path-popover" tabindex="0" :aria-label="t('Расположение файла на NAS')" @mouseenter="movePathTip" @mousemove="movePathTip" @mouseleave="hidePathTip" @focus="focusPathTip" @blur="hidePathTip"><Folder class="klm-icon" :size="20" aria-hidden="true" /><span>{{detailType==='series'?seriesLocation(selected):decodeKodiPath(selected.file_path)}}</span></div></div></div>
+ </div><div class="genre-tags"><span v-for="genre in String(selected.genres||'').split(/[,/]/).map((x:string)=>x.trim()).filter(Boolean)" :key="genre">{{genreLabel(genre)}}</span></div><p class="media-synopsis">{{selected.plot||t('Описание отсутствует в Kodi')}}</p><div v-if="(detailType==='movie'&&selected.file_path)||(detailType==='series'&&seriesLocation(selected))" class="media-file-path"><span class="klm-path-popover" tabindex="0" :aria-label="t('Расположение файла на NAS')" @mouseenter="movePathTip" @mousemove="movePathTip" @mouseleave="hidePathTip" @focus="focusPathTip" @blur="hidePathTip"><Folder class="klm-icon" :size="20" aria-hidden="true" />{{detailType==='series'?seriesLocation(selected):decodeKodiPath(selected.file_path)}}</span></div></div></div>
 <div v-reveal class="media-content"><div class="media-tabs" role="tablist" :aria-label="t('Информация о медиа')" @keydown="handleMediaTabKey"><button type="button" role="tab" id="media-tab-description" :aria-selected="detailTab==='description'" :tabindex="detailTab==='description' ? 0 : -1" :aria-controls="detailTab==='description' ? 'media-panel-description' : undefined" :class="{chosen:detailTab==='description'}" @click="detailTab='description'"><ClipboardList class="klm-icon" :size="20" aria-hidden="true" /><span>{{ t('Характеристики') }}</span></button><button v-if="selected.seasons" type="button" role="tab" id="media-tab-seasons" :aria-selected="detailTab==='seasons'" :tabindex="detailTab==='seasons' ? 0 : -1" :aria-controls="detailTab==='seasons' ? 'media-panel-seasons' : undefined" :class="{chosen:detailTab==='seasons'}" @click="detailTab='seasons';seasonNum=selected.seasons.some((s:any)=>s.number===1)?1:(selected.seasons.find((s:any)=>s.number>0)?.number??0)"><Clapperboard class="klm-icon" :size="20" aria-hidden="true" /><span>{{ t('Сезоны') }}</span></button><button type="button" role="tab" id="media-tab-audio" :aria-selected="detailTab==='audio'" :tabindex="detailTab==='audio' ? 0 : -1" :aria-controls="detailTab==='audio' ? 'media-panel-audio' : undefined" :class="{chosen:detailTab==='audio'}" @click="detailTab='audio'"><Headphones class="klm-icon" :size="20" aria-hidden="true" /><span>{{ t('Звуковые дорожки') }}</span></button></div>
 <div v-if="detailTab==='description'" v-reveal id="media-panel-description" role="tabpanel" aria-labelledby="media-tab-description" tabindex="0" class="media-panel"><dl class="media-facts"><dt>{{ t('Название') }}</dt><dd>{{selected.title}}</dd><dt>{{ t('Год') }}</dt><dd>{{selected.year||'—'}}</dd><dt>{{ t('Жанры') }}</dt><dd>{{genreLabel(selected.genres)||'—'}}</dd><dt>{{ t('Рейтинг') }}</dt><dd><span class="klm-rating" :class="ratingTone(selected.rating)"><component v-if="ratingLabel(selected.rating)!=='—'" :is="ratingIcon(selected.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(selected.rating)}}</span></dd><dt v-if="selected.seasons">{{ t('Сезонов / серий') }}</dt><dd v-if="selected.seasons">{{seriesSeasonCount(selected)}} / {{seriesEpisodeCount(selected)}}</dd><dt>{{ t('Продолжительность') }}</dt><dd>{{formatRuntime(selected.runtime)||'—'}}</dd><dt>{{ t('Разрешение') }}</dt><dd>{{detailResolutionLabel(selected)}}</dd><dt v-if="selected.video_codec">{{ t('Видеокодек') }}</dt><dd v-if="selected.video_codec">{{selected.video_codec||'—'}}</dd><dt v-if="hasHdrValue(selected)">HDR / Dolby Vision</dt><dd v-if="hasHdrValue(selected)">{{selected.hdr}}{{selected.hdr_detail&&!String(selected.hdr).includes(selected.hdr_detail)?' · '+selected.hdr_detail:''}}</dd><dt v-if="selected.premiered">{{ t('Премьера') }}</dt><dd v-if="selected.premiered">{{selected.premiered}}</dd></dl><section v-if="castMembers.length" class="cast-section"><h3>{{ t('В главных ролях') }}</h3><div class="cast-list"><article v-reveal v-for="(person,i) in castMembers" :key="i" class="cast-card"><PosterImage v-if="person.photo" :src="person.photo" :alt="person.name"/><div v-else class="cast-avatar" aria-hidden="true">♙</div><b>{{person.name}}</b><small v-if="person.role">{{person.role}}</small></article></div></section><section v-if="detailType==='series'&&relatedShows.length&&detailTab==='description'" v-reveal class="related-section"><h3>{{ t('Похожие сериалы') }}</h3><div class="wall wall-s"><article v-reveal v-for="m in relatedShows" :key="m.id" @click="openShow(m)" role="link" tabindex="0" @keydown.enter.self="openShow(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></div><WallTitle :title="m.title||t('Без названия')"/></article></div></section></div>
-<div v-if="detailTab==='audio'" v-reveal id="media-panel-audio" role="tabpanel" aria-labelledby="media-tab-audio" tabindex="0" class="media-panel dubbings-panel"><div v-if="detailType==='movie'&&!movieDubbings.length&&!dubbingEdit" class="dubbing-empty"><div class="dubbing-empty-icon" aria-hidden="true">♫</div><strong>{{ t('Озвучки пока не добавлены') }}</strong><p>{{ t('У этого фильма есть звуковые дорожки, но их названия ещё не внесены в каталог.') }}</p><button class="primary" @click="dubbingEdit=true">{{ t('＋ Добавить озвучки') }}</button></div><div v-if="(detailType==='series'&&seasonDubbings.length)||movieDubbings.length||dubbingEdit" class="dubbing-heading"><div><p class="hint">{{ t('Озвучки, внесённые вручную или найденные в файлах') }}</p></div><button class="primary dubbing-mode-button" @click="dubbingEdit=!dubbingEdit"><span :class="{'dubbing-actions-hidden':!dubbingEdit}">{{ t('✓ Завершить редактирование') }}</span><span :class="{'dubbing-actions-hidden':dubbingEdit}">{{ t('✎ Редактировать') }}</span></button></div>
-<template v-if="detailType==='series'"><div v-if="!seasonDubbings.length&&!dubbingEdit" class="dubbing-empty"><div class="dubbing-empty-icon" aria-hidden="true">♫</div><strong>{{ t('Озвучки пока не добавлены') }}</strong><p>{{ t('Добавь озвучки по сезонам — без повторения одних и тех же названий для каждой серии.') }}</p><button class="primary" @click="dubbingEdit=true">{{ t('＋ Добавить озвучки') }}</button></div><table v-if="seasonDubbings.length||dubbingEdit" class="dubbing-table dubbing-seasons"><thead><tr><th>№</th><th>{{ t('Сезон') }}</th><th>{{ t('Озвучки') }}</th><th class="action-column"><span :class="{'dubbing-actions-hidden':!dubbingEdit}">{{ t('Изменить') }}</span></th></tr></thead><tbody><template v-for="(sn,i) in availableSeasons" :key="sn"><tr><td>{{i+1}}</td><td><b>{{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</b></td><td><SeasonDubbingChips :names="seasonDubbingEntries(sn)"/></td><td class="dubbing-action-cell"><button class="small-action dubbing-season-action" :class="{'dubbing-actions-hidden':!dubbingEdit}" :aria-label="t('Изменить озвучки сезона ')+sn" @click="editSeason(sn)">{{seasonEdit===sn?'−':'+'}}</button></td></tr><tr v-if="dubbingEdit&&seasonEdit===sn" class="dubbing-editor-row"><td colspan="4"><div class="episode-editor"><h4>{{ t('Ручные озвучки') }} · {{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</h4><table class="dubbing-subtable"><thead><tr><th>№</th><th>{{ t('Название озвучки') }}</th><th>{{ t('Тип озвучки') }}</th><th>{{ t('Удалить') }}</th></tr></thead><tbody><tr v-for="(entry,j) in seasonDraft" :key="j"><td>{{j+1}}</td><td><input v-model="entry.name" :aria-label="t('Название озвучки сезона')" :placeholder="t('Например, AniLibria')" maxlength="200"></td><td><DarkSelect v-model="entry.dubbing_type" :label="t('Тип озвучки')" :options="[{value:'',label:t('Не указан')},...dubbingTypes.map(type=>({value:type,label:t(type)}))]"/></td><td><button class="danger-icon" @click="seasonDraft.splice(j,1)" :aria-label="t('Удалить озвучку')">✕</button></td></tr></tbody></table><div class="editor-actions"><button class="editor-btn editor-btn-add" :disabled="dubbingSaving||seasonSaveSuccess" @click="seasonDraft.push({name:'',dubbing_type:''})"><span aria-hidden="true">＋</span> {{ t('Добавить строку') }}</button><span v-if="seasonSaveSuccess" class="editor-save-feedback" role="status"><span aria-hidden="true">✓</span> {{ t('Изменения сохранены') }}</span><button class="editor-btn editor-btn-save" :disabled="dubbingSaving||seasonSaveSuccess" @click="saveSeasonDubbings(sn)">{{dubbingSaving?t('Сохранение…'):seasonSaveSuccess?t('✓ Сохранено'):t('✓ Сохранить')}}</button><button class="editor-btn editor-btn-cancel" :disabled="dubbingSaving||seasonSaveSuccess" @click="seasonEdit=null">{{ t('Отмена') }}</button></div></div></td></tr></template></tbody></table></template>
+<div v-if="detailTab==='audio'" v-reveal id="media-panel-audio" role="tabpanel" aria-labelledby="media-tab-audio" tabindex="0" class="media-panel dubbings-panel"><div v-if="detailType==='movie'&&!movieDubbings.length&&!dubbingEdit" class="dubbing-empty"><div class="dubbing-empty-icon" aria-hidden="true">♫</div><strong>{{ t('Озвучки пока не добавлены') }}</strong><p>{{ t('У этого фильма есть звуковые дорожки, но их названия ещё не внесены в каталог.') }}</p><button class="primary" @click="dubbingEdit=true">{{ t('＋ Добавить озвучки') }}</button></div><div v-if="(detailType==='series'&&seasonDubbings.length)||movieDubbings.length||dubbingEdit" class="dubbing-heading"><div><p class="hint">{{ t('Озвучки, внесённые вручную или найденные в файлах') }}</p><small v-if="dubbingEdit&&canReorderDubbings">{{t('Перетащите озвучку или используйте стрелки на клавиатуре.')}}</small></div><button class="primary dubbing-mode-button" @click="dubbingEdit=!dubbingEdit"><span :class="{'dubbing-actions-hidden':!dubbingEdit}">{{ t('✓ Завершить редактирование') }}</span><span :class="{'dubbing-actions-hidden':dubbingEdit}">{{ t('✎ Редактировать') }}</span></button></div>
+<template v-if="detailType==='series'"><div v-if="!seasonDubbings.length&&!dubbingEdit" class="dubbing-empty"><div class="dubbing-empty-icon" aria-hidden="true">♫</div><strong>{{ t('Озвучки пока не добавлены') }}</strong><p>{{ t('Добавь озвучки по сезонам — без повторения одних и тех же названий для каждой серии.') }}</p><button class="primary" @click="dubbingEdit=true">{{ t('＋ Добавить озвучки') }}</button></div><table v-if="seasonDubbings.length||dubbingEdit" class="dubbing-table dubbing-seasons"><thead><tr><th>№</th><th>{{ t('Сезон') }}</th><th>{{ t('Озвучки') }}</th><th class="action-column"><span :class="{'dubbing-actions-hidden':!dubbingEdit}">{{ t('Изменить') }}</span></th></tr></thead><tbody><template v-for="(sn,i) in availableSeasons" :key="sn"><tr><td>{{i+1}}</td><td><b>{{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</b></td><td><SeasonDubbingChips :names="seasonDubbingEntries(sn)" :editing="dubbingEdit" :scope="'show:'+selected.id+':'+sn" :saving="dubbingSaving" @move="(from,to)=>moveDubbing(from,to,sn)" @step="(id,direction)=>stepDubbing(id,direction,sn)"/></td><td class="dubbing-action-cell"><button class="small-action dubbing-season-action" :class="{'dubbing-actions-hidden':!dubbingEdit}" :aria-label="t('Изменить озвучки сезона ')+sn" @click="editSeason(sn)">{{seasonEdit===sn?'−':'+'}}</button></td></tr><tr v-if="dubbingEdit&&seasonEdit===sn" class="dubbing-editor-row"><td colspan="4"><div class="episode-editor"><h4>{{ t('Ручные озвучки') }} · {{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</h4><table class="dubbing-subtable"><thead><tr><th>№</th><th>{{ t('Название озвучки') }}</th><th>{{ t('Тип озвучки') }}</th><th>{{ t('Удалить') }}</th></tr></thead><tbody><tr v-for="(entry,j) in seasonDraft" :key="j"><td>{{j+1}}</td><td><input v-model="entry.name" :aria-label="t('Название озвучки сезона')" :placeholder="t('Например, AniLibria')" maxlength="200"></td><td><DarkSelect v-model="entry.dubbing_type" :label="t('Тип озвучки')" :options="dubbingTypeOptions"/></td><td><button class="danger-icon" @click="seasonDraft.splice(j,1)" :aria-label="t('Удалить озвучку')">✕</button></td></tr></tbody></table><div class="editor-actions"><button class="editor-btn editor-btn-add" :disabled="dubbingSaving||seasonSaveSuccess" @click="seasonDraft.push({name:'',dubbing_type:''})"><span aria-hidden="true">＋</span> {{ t('Добавить строку') }}</button><span v-if="seasonSaveSuccess" class="editor-save-feedback" role="status"><span aria-hidden="true">✓</span> {{ t('Изменения сохранены') }}</span><button class="editor-btn editor-btn-save" :disabled="dubbingSaving||seasonSaveSuccess" @click="saveSeasonDubbings(sn)">{{dubbingSaving?t('Сохранение…'):seasonSaveSuccess?t('✓ Сохранено'):t('✓ Сохранить')}}</button><button class="editor-btn editor-btn-cancel" :disabled="dubbingSaving||seasonSaveSuccess" @click="seasonEdit=null">{{ t('Отмена') }}</button></div></div></td></tr></template></tbody></table></template>
 <template v-else>
   <table v-if="movieDubbings.length||dubbingEdit" class="dubbing-table dubbing-movie-table">
     <thead>
@@ -1395,9 +1522,12 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
       </tr>
     </thead>
     <tbody>
-      <tr v-for="(d,i) in dubbings" :key="d.id">
+      <tr v-for="(d,i) in movieDubbings" :key="d.id">
         <td>{{i+1}}</td>
-        <td>{{d.name}} <small v-if="d.source==='file'" class="dub-file-label">{{t('Из файла')}}</small></td>
+        <td><DubbingOrderHandle v-if="dubbingEdit&&movieDubbings.length>1" :id="d.id" :scope="'movie:'+selected.id"
+            :label="dubbingLabel(d.name)" :disabled="dubbingSaving||dubbingActionPending" @move="moveDubbing" @step="stepDubbing"/>
+          <span v-else>{{dubbingLabel(d.name)}}</span> <small v-if="d.dubbing_type" class="dub-file-label">{{t(d.dubbing_type)}}</small>
+          <small v-if="d.source==='file'" class="dub-file-label">{{t('Из файла')}}</small></td>
         <td class="dubbing-action-cell">
           <div v-if="d.source!=='file'" class="dubbing-row-actions" :class="{'dubbing-actions-hidden':!dubbingEdit}">
             <button type="button" class="dubbing-row-action" :aria-label="t('Редактировать озвучку')"
@@ -1417,14 +1547,15 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
       </tr>
     </tbody>
   </table>
-  <form v-if="dubbingEdit" class="dubbing-add" @submit.prevent="saveDubbing">
+  <form v-if="dubbingEdit" class="dubbing-add dubbing-movie-add" @submit.prevent="saveDubbing">
     <input v-model="dubbingDraft" class="dubbing-add-input" :aria-label="t('Название озвучки')" :placeholder="t('Название озвучки')">
+    <DarkSelect v-model="movieDubbingTypeDraft" :label="t('Тип озвучки')" :options="dubbingTypeOptions"/>
     <button type="submit" class="dubbing-add-button" :disabled="dubbingSaving||!dubbingDraft.trim()">
       {{dubbingSaving?t('Добавляем…'):t('+ Добавить озвучку')}}
     </button>
   </form>
 </template></div>
-<div v-if="detailTab==='seasons'&&selected.seasons" v-reveal id="media-panel-seasons" role="tabpanel" aria-labelledby="media-tab-seasons" tabindex="0" class="media-panel"><div class="season-pager"><button v-if="seasonPages>1" class="season-pager-arrow" :disabled="seasonPage===0" @click="stepSeasonPage(-1)" :aria-label="t('Предыдущие сезоны')"><ChevronLeft class="klm-icon" :size="22" aria-hidden="true" /></button><div class="season-segment" role="group" :aria-label="t('Выбор сезона')"><button v-for="sn in visibleSeasonNumbers" :key="sn" class="season-segment-button" :class="{chosen:seasonNum===sn}" :aria-pressed="seasonNum===sn" @click="seasonNum=sn">{{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</button></div><button v-if="seasonPages>1" class="season-pager-arrow" :disabled="seasonPage>=seasonPages-1" @click="stepSeasonPage(1)" :aria-label="t('Следующие сезоны')"><ChevronRight class="klm-icon" :size="22" aria-hidden="true" /></button><span v-if="seasonPages>1" class="season-page-count">{{seasonPage+1}} / {{seasonPages}}</span></div><div v-for="e in (selected.episodes||[]).filter(e=>e.season_number===seasonNum)" :key="e.id" v-reveal class="episode-row"><img v-if="e.thumb" :src="e.thumb" :alt="e.title||''" loading="lazy"><div><b>{{e.number}}. {{e.title}}</b><p class="episode-meta"><span class="klm-rating" :class="ratingTone(e.rating)"><component v-if="ratingLabel(e.rating)!=='—'" :is="ratingIcon(e.rating)" class="klm-rating-icon" :size="14" aria-hidden="true" />{{ratingLabel(e.rating)}}</span> <span class="episode-info-chip episode-resolution-chip">{{e.resolution||'—'}}</span><span class="episode-info-chip episode-audio-count-chip">{{ t('Озвучек:') }} {{e.dubbing_count??0}}</span></p><p>{{e.plot}}</p></div></div></div>
+<div v-if="detailTab==='seasons'&&selected.seasons" v-reveal id="media-panel-seasons" role="tabpanel" aria-labelledby="media-tab-seasons" tabindex="0" class="media-panel"><div class="season-pager"><button v-if="seasonPages>1" class="season-pager-arrow" :disabled="seasonPage===0" @click="stepSeasonPage(-1)" :aria-label="t('Предыдущие сезоны')"><ChevronLeft class="klm-icon" :size="22" aria-hidden="true" /></button><div class="season-segment" role="group" :aria-label="t('Выбор сезона')"><button v-for="sn in visibleSeasonNumbers" :key="sn" class="season-segment-button" :class="{chosen:seasonNum===sn}" :aria-pressed="seasonNum===sn" @click="seasonNum=sn">{{sn===0?t('Спецматериалы'):t('Сезон ')+sn}}</button></div><button v-if="seasonPages>1" class="season-pager-arrow" :disabled="seasonPage>=seasonPages-1" @click="stepSeasonPage(1)" :aria-label="t('Следующие сезоны')"><ChevronRight class="klm-icon" :size="22" aria-hidden="true" /></button><span v-if="seasonPages>1" class="season-page-count">{{seasonPage+1}} / {{seasonPages}}</span><span class="episode-info-chip episode-audio-count-chip">{{t('Озвучки сезона:')}} {{selectedSeasonDubbingCount}}</span></div><div v-for="e in selectedSeasonEpisodes" :key="e.id" v-reveal class="episode-row"><img v-if="e.thumb" :src="e.thumb" :alt="e.title||''" loading="lazy"><div><b>{{e.number}}. {{e.title}}</b><p class="episode-meta"><span class="klm-rating" :class="ratingTone(e.rating)"><component v-if="ratingLabel(e.rating)!=='—'" :is="ratingIcon(e.rating)" class="klm-rating-icon" :size="14" aria-hidden="true" />{{ratingLabel(e.rating)}}</span> <span class="episode-info-chip episode-resolution-chip">{{e.resolution||'—'}}</span></p><p>{{e.plot}}</p></div></div></div>
 <section v-if="detailType==='movie'&&related.length" v-reveal class="related-section"><h3>{{ t('Похожие фильмы') }}</h3><div class="wall wall-s"><article v-reveal v-for="m in related" :key="m.id" @click="openMovie(m)" role="link" tabindex="0" @keydown.enter.self="openMovie(m)"><div class="poster"><PosterImage :src="m.poster" :alt="m.title||''"/><span v-if="m.rating" class="poster-rating klm-rating" :class="ratingTone(m.rating)"><component :is="ratingIcon(m.rating)" class="klm-rating-icon" :size="15" aria-hidden="true" />{{ratingLabel(m.rating)}}</span></div><WallTitle :title="m.title||t('Без названия')"/></article></div></section></div></section></section></template></template></main><Teleport to="body">
   <div v-if="dubbingActionTip" class="klm-floating-popover klm-cursor-tooltip" role="tooltip"
     :style="{left:dubbingActionTip.x+'px',top:dubbingActionTip.y+'px'}">{{dubbingActionTip.text}}</div>
@@ -1434,20 +1565,28 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
         :role="dubbingAction.mode==='delete'?'alertdialog':'dialog'" aria-modal="true" aria-labelledby="dubbing-action-title"
         :aria-describedby="dubbingAction.mode==='delete'?'dubbing-delete-description':undefined"
         :aria-busy="dubbingActionPending" @keydown="onDialogKeydown($event,dubbingDialog,closeDubbingAction)">
-        <button type="button" class="release-close" :aria-label="t('Закрыть')" :disabled="dubbingActionPending" @click="closeDubbingAction">×</button>
-        <h2 id="dubbing-action-title">{{dubbingAction.mode==='rename'?t('Редактировать озвучку'):t('Удалить озвучку?')}}</h2>
+        <div class="release-dialog-heading">
+          <h2 id="dubbing-action-title">{{dubbingAction.mode==='rename'?t('Редактировать озвучку'):t('Удалить озвучку?')}}</h2>
+          <button type="button" class="release-close" :aria-label="t('Закрыть')" :disabled="dubbingActionPending" @click="closeDubbingAction">×</button>
+        </div>
         <form @submit.prevent="submitDubbingAction">
-          <label v-if="dubbingAction.mode==='rename'" class="dubbing-rename-field">
+          <template v-if="dubbingAction.mode==='rename'">
+          <label class="dubbing-rename-field">
             {{ t('Название озвучки') }}
             <input ref="dubbingNameInput" v-model="dubbingNameDraft" class="dubbing-add-input" maxlength="200"
               :disabled="dubbingActionPending" required>
           </label>
+          <div class="dubbing-rename-field dubbing-type-field">
+            <span>{{ t('Тип озвучки') }}</span>
+            <DarkSelect v-model="dubbingActionTypeDraft" :label="t('Тип озвучки')" :options="dubbingTypeOptions" local/>
+          </div>
+          </template>
           <p v-else id="dubbing-delete-description">{{t('«{0}» будет удалена из каталога озвучек.',dubbingAction.dubbing.name)}}</p>
           <p v-if="dubbingActionError" class="error" role="alert">{{t(dubbingActionError)}}</p>
           <div class="release-actions">
             <button type="button" class="release-secondary" :disabled="dubbingActionPending" @click="closeDubbingAction">{{ t('Отмена') }}</button>
             <button v-if="dubbingAction.mode==='rename'" type="submit" class="primary"
-              :disabled="dubbingActionPending||!dubbingNameDraft.trim()||dubbingNameDraft.trim()===dubbingAction.dubbing.name">
+              :disabled="dubbingActionPending||!dubbingActionChanged">
               {{dubbingActionPending?t('Сохраняем…'):t('Сохранить')}}
             </button>
             <button v-else type="submit" class="dubbing-confirm-action" :disabled="dubbingActionPending">
@@ -1458,4 +1597,23 @@ onBeforeUnmount(()=>{systemTheme.removeEventListener('change',updateTheme);clear
       </section>
     </div>
   </Transition>
-  <span v-if="pathTip" class="klm-path-cursor-tip" role="tooltip" :style="{left:pathTip.x+'px',top:pathTip.y+'px'}">{{ t('Путь к файлу в медиатеке Kodi') }}</span></Teleport><Transition name="klm-loader"><div v-if="saveOverlay!=='idle'" class="klm-loader-backdrop" role="status" aria-live="polite"><div class="klm-loader-card"><div v-if="saveOverlay==='saving'" class="klm-loader-spinner"></div><div v-else class="klm-loader-check">✓</div><strong>{{saveOverlay==='saving'?t('Сохраняем изменения…'):t('Изменения сохранены')}}</strong><small>{{saveOverlay==='saving'?t('Обновляем каталог озвучек'):t('Готово')}}</small></div></div></Transition><Transition name="release-fade"><div v-if="releaseModal" class="release-backdrop" @click.self="dismissRelease"><section ref="releaseDialog" class="release-dialog" tabindex="-1" @keydown="onDialogKeydown($event,releaseDialog,dismissRelease)" role="dialog" aria-modal="true" aria-labelledby="release-title"><button class="release-close" @click="dismissRelease" :aria-label="t('Закрыть')">×</button><div class="release-eyebrow"><span class="release-dot"></span> {{ t('ОБНОВЛЕНИЕ ·') }} {{activeRelease.version}}</div><h2 id="release-title">{{t(activeRelease.title)}}</h2><p>{{ t('Изменения выбранной версии Kodi Library Manager:') }}</p><div class="release-notes"><div v-for="(item,i) in activeReleaseItems" :key="i"><span class="change-type" :class="'change-'+releaseKind(item.kind)">{{t(releaseTypes[releaseKind(item.kind)])}}</span><span>{{t(item.text)}}</span></div></div><div class="release-actions"><button class="primary" @click="releaseDetails">{{ t('Показать подробнее') }}</button><button class="release-secondary" @click="dismissRelease">{{ t('Закрыть') }}</button></div></section></div></Transition></div></template>
+  <span v-if="pathTip" class="klm-path-cursor-tip" role="tooltip" :style="{left:pathTip.x+'px',top:pathTip.y+'px'}">{{ t('Путь к файлу в медиатеке Kodi') }}</span></Teleport>
+  <dialog ref="badgeStyleDialog" class="release-dialog badge-style-dialog" tabindex="-1"
+    aria-labelledby="badge-style-title" @close="badgeStyleOpen=!!badgeStyleDialog?.open">
+    <div class="release-dialog-heading">
+      <h2 id="badge-style-title">{{ t('Стиль бейджей') }}</h2>
+      <button type="button" class="release-close" :aria-label="t('Закрыть')" @click="badgeStyleDialog?.close()">×</button>
+    </div>
+    <template v-if="badgeStyleOpen">
+      <div class="media-meta badge-style-preview" role="group" :aria-label="t('Предпросмотр бейджей')">
+        <MediaQualityBadge v-for="tag in previewBadgeTags" :key="tag" :label="tag" :image="frBadgeUrl(tag,badgeStyleDraft)"/>
+      </div>
+      <p class="badge-style-fallback" role="status">{{ t('Если файл значка недоступен, показывается стандартный бейдж.') }}</p>
+      <DarkSelect v-model="badgeStyleDraft" :label="t('Стиль бейджей')" :options="detailBadgeOptions.map(option=>({...option,label:t(option.label)}))" local/>
+      <div class="release-actions">
+        <button type="button" class="release-secondary" @click="badgeStyleDialog?.close()">{{ t('Отмена') }}</button>
+        <button type="button" class="primary" @click="applyBadgeStyle">{{ t('Применить') }}</button>
+      </div>
+    </template>
+  </dialog>
+  <Transition name="klm-loader"><div v-if="saveOverlay!=='idle'" class="klm-loader-backdrop" role="status" aria-live="polite"><div class="klm-loader-card"><div v-if="saveOverlay==='saving'" class="klm-loader-spinner"></div><div v-else class="klm-loader-check">✓</div><strong>{{saveOverlay==='saving'?t('Сохраняем изменения…'):t('Изменения сохранены')}}</strong><small>{{saveOverlay==='saving'?t('Обновляем каталог озвучек'):t('Готово')}}</small></div></div></Transition><Transition name="release-fade"><div v-if="releaseModal" class="release-backdrop" @click.self="dismissRelease"><section ref="releaseDialog" class="release-dialog" tabindex="-1" @keydown="onDialogKeydown($event,releaseDialog,dismissRelease)" role="dialog" aria-modal="true" aria-labelledby="release-title"><div class="release-dialog-heading"><h2 id="release-title">{{t(activeRelease.title)}}</h2><button class="release-close" @click="dismissRelease" :aria-label="t('Закрыть')">×</button></div><div class="release-eyebrow"><span class="release-dot"></span> {{ t('ОБНОВЛЕНИЕ ·') }} {{activeRelease.version}}</div><p>{{ t('Изменения выбранной версии Kodi Library Manager:') }}</p><div class="release-notes"><div v-for="(item,i) in activeReleaseItems" :key="i"><span class="change-type" :class="'change-'+releaseKind(item.kind)">{{t(releaseTypes[releaseKind(item.kind)])}}</span><span>{{t(item.text)}}</span></div></div><div class="release-actions"><button class="primary" @click="releaseDetails">{{ t('Показать подробнее') }}</button><button class="release-secondary" @click="dismissRelease">{{ t('Закрыть') }}</button></div></section></div></Transition></div></template>

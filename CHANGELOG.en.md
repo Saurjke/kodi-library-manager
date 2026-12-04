@@ -2,6 +2,107 @@
 
 All project changes, with the newest release first.
 
+## v1.11.5 — Dashboard consistency and documentation
+
+- Replacement candidates now uses the same panel background as the dashboard charts.
+- Audio track scan now matches the neighboring dashboard actions in both themes.
+- Added a complete English guide covering installation, upgrades, and audio track scanning.
+
+## v1.11.4 — Library overview and version history
+
+- The overview now includes the movie count and eight metrics with distinct accent colors. Metric cards are read-only.
+- Technology and infrastructure follow the sync panel. Actions and their explanation sit in the overview header.
+- The release dialog locks background scrolling and preserves the position in version history when closed.
+
+## v1.11.3 — Dashboard, WALL, and dubbing badges
+
+- Technology and infrastructure are back near the top of the dashboard. Counts for dubs, ratings, and collections now share the overview card design below it.
+- Tables and posters again show a dub count with a plus sign when some seasons have more dubs.
+- WALL cards once again reveal individually when loading and scrolling.
+- The light theme has stronger tab hover states and a brighter green success state when data refreshes.
+
+## v1.11.2 — Navigation, library quality, and reports
+
+- In short windows, sidebar scrolling keeps every destination accessible. Collection tables stay inside their panels and hide secondary columns on narrow screens.
+- Scan reports show tab counts and keep pagination visible. File retries are available for issues that a new attempt can resolve.
+- Replacement candidates and quality charts are higher on the dashboard. Duplicate metrics are removed, and the refresh action explains what it updates separately from sync.
+- Filter groups wrap without detached dividers. WALL fades in the entire poster grid together.
+- The TV catalog shows the range of dub counts across seasons. Season details show the count above the episode list.
+- Text remains legible over bright backdrops in dark mode. Flarrow Films and FlarrowFilms are flagged for checking against the source.
+
+## v1.11.1 — Audio scan actions
+
+- The scan action is in the HDD list header. Remove actions use a warning color on hover or focus.
+- History offers to apply changes below the selected scan when its results can still be added to the catalog.
+
+## v1.11.0 — Audio scans and HDD history
+
+- Scan progress and applying changes are available on the folder page. Found dubs and manual review open in a single paginated dialog.
+- The shared history provides access to every saved HDD scan report.
+- Collections show dub count badges on posters and expandable dubbing lists in tables.
+- Modal dialogs lock page scrolling, checkboxes use light-theme colors, and successful refreshes share the same green across both themes.
+- Dubs can be reordered while editing movies and TV shows. Each movie and show keeps its own order.
+- Shared dubs follow the same order across seasons. Dubbing chip tooltips are disabled while editing.
+- Movie and animated movie posters show a dub count badge.
+- Unapplied results are retained. Reopening a folder restores the relevant report and its apply action.
+- Folders are ordered by last scan time. Folder counts reflect the types of media in the Kodi catalog.
+- The folder heading keeps its height during loading. Scan and details actions use the standard button styles.
+- The folder list, folder overview, and report share the movie and TV catalog background, border, and corner radius.
+- HDD rows use the catalog row highlight on hover and selection.
+- A regular scan shows fingerprint checks. File names appear only while reading audio tracks.
+- A problem file can be read again on its own. If a track was missed without a warning, the folder can be read again without the cache.
+- Chinese-language tracks are excluded from scans, reports, and visible catalog dubs.
+- Updated the folder background, date colors, result hover, pagination button widths, and dub tooltip sizing.
+- Russian audio is recognized by its language tag even when no dubbing studio is named.
+- The first scan shows the current result. The comparison appears when a previously scanned file and its dubs change.
+- The progress bar stays on the folder page. Folder selections clear automatically when scanning ends.
+- The report separates dubs and problem files, and file counts and dates have distinct colors.
+- Original and Commentary tracks are excluded from new scans, reports and visible catalog dubs.
+- Movie dubs are ordered by type, which can be set when adding or editing a dub.
+- The HDD list uses icons for file count and date. Clearing a checkbox clears the selection highlight.
+- Folder pages separate the overview from scan controls and reuse the synchronization animation.
+- Each folder has a page with movie and episode counts, scan progress and access to results.
+- The folder list shows the last scan date and animates active scans. Folder pages show elapsed time and duration.
+- ENG and JAP tracks are excluded from new scan results. Manual entries are preserved.
+- The scanner uses up to four workers with a limit of two reads per volume.
+
+## v1.10.8 — Folder counts and audio scan dialog
+
+- Folder counts include movies and episodes from the local database by Kodi path. Scans cover both types in the selected folders.
+- Scan progress and reports open in a wide dialog. Close it with the close button or Escape, then reopen it from the scan page.
+- The progress bar animates during a scan, and the page header shows the current status.
+
+## v1.10.7 — Hover feedback and loading for audio scan folders
+
+- Audio track scan now has the same hover feedback as the neighboring dashboard buttons.
+- HDD addresses use #8aa5bd. Rows share the edit button hover colors, and checkboxes have their own hover feedback.
+- Animated row placeholders appear while the folder list loads.
+
+## v1.10.6 — Inter typography and data refresh
+
+- Inter is bundled with Cyrillic and Latin support and used throughout the interface, including fields and buttons.
+- Refresh data now uses the same horizontal padding as Audio track scan.
+
+## v1.10.5 — Badge previews and dashboard actions
+
+- Badge style opens a dialog with five examples. Confirm the choice to apply it to media details.
+- Refresh overview is now first in the dashboard toolbar. It reloads counters and charts.
+- Audio track scan highlights on hover in both light and dark themes.
+
+## v1.10.4 — Scan source controls and consistent dialogs
+
+- File path tooltips appear over the address and icon. Language and theme switches use the view switch hover styles.
+- Refresh, badge style and Audio track scan now share one toolbar on the dashboard.
+- The source list has larger checkboxes and 56 × 56 px edit and remove buttons.
+- Removing a source discovered by Kodi shows a warning. A removed folder can be added manually or through sources.xml.
+- Dialog headings are now 22 px and vertically centered with the close button.
+
+## v1.10.3 — Consistent controls for audio scan sources
+
+- Scan reports use the shared KLM select with keyboard navigation.
+- Adding and editing sources use the same dialog, with validation errors shown in the form.
+- The edit button matches the source row’s height and corner radius in both themes.
+
 ## v1.10.2 — Exact Kodi folders and a single scan action
 
 - One button scans the selected folders and probes only new or changed files.
