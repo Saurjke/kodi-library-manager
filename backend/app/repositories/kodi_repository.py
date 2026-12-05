@@ -11,7 +11,7 @@ class KodiRepository:
 
     def fetch_movies(self):
         # Kodi video DB schema (MyVideos*): c00=title, c01=plot, c05=year, c09=runtime.
-        sql = text("""SELECT m.idMovie, m.c00 AS title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), NULLIF(m.c09, '')) AS runtime,
+        sql = text("""SELECT m.idMovie, m.c00 AS title, m.c16 AS original_title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), NULLIF(m.c09, '')) AS runtime,
           f.strFilename, f.dateAdded, f.lastPlayed AS last_played, f.playCount, p.strPath, m.idSet AS set_id,
           (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=m.idFile AND b.type=1 AND b.timeInSeconds>0) AS resume_seconds,
           (SELECT GROUP_CONCAT(g.name ORDER BY g.name SEPARATOR ', ') FROM genre_link gl JOIN genre g ON g.genre_id=gl.genre_id WHERE gl.media_id=m.idMovie AND gl.media_type='movie') AS genres,

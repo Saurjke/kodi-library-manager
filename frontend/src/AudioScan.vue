@@ -47,6 +47,7 @@ const historyError = ref('');
 const historyLoading = ref(false);
 const error = ref('');
 const scanError = ref('');
+const invalidatedReport = ref('');
 const busy = ref(false);
 const startingFolders = ref<string[]>([]);
 const historyJob = ref<Job|null>(null);
@@ -100,7 +101,10 @@ const progress = computed(() => {
 const currentFiles = computed(() => displayJob.value?.current.filter(file => file.folders.includes(props.folderId)) ?? []);
 const percentage = computed(() => percent(progress.value, finished.value));
 const reportFolder = computed(() => historyMode.value || displayJob.value?.folders.length===1 ? '' : props.folderId);
-const canApply = computed(() => canShowResults.value && displayJob.value?.status!=='applied' && !!fullReport.value?.changed);
+const staleReport = computed(() => !!displayJob.value && (displayJob.value.error === 'stale_report' ||
+ displayJob.value.id === invalidatedReport.value));
+const scanNotice = computed(() => scanError.value || displayJob.value?.error || '');
+const canApply = computed(() => canShowResults.value && !staleReport.value && displayJob.value?.status!=='applied' && !!fullReport.value?.changed);
 const partial = computed(() => !!(displayJob.value &&
  (fullWarningCount.value || displayJob.value.processed < displayJob.value.total || fullReport.value?.partial)));
 const currentScanFolder = computed(() => {
@@ -229,7 +233,6 @@ function accept(value: Job|null) {
  }
  if (historyJob.value?.id === value?.id) historyJob.value = value;
  if (value && ['ready','stopped'].includes(value.status) && previous?.status!==value.status && props.visible) void loadFolders();
- if (value?.error) scanError.value = value.error;
  if (value?.status==='applied' && previous?.id===value.id && previous.status!=='applied') emit('applied');
  schedule();
 }
@@ -418,7 +421,7 @@ async function loadReport(warnings=false) {
  } catch (cause) { if (isCurrent()) message(cause, loadError); }
 }
 
-async function send(path:string, body:object = {}) {
+async function send(path:string, body:object = {}, reportId?:string) {
  if (busy.value) return;
  const token = ++operation;
  clearTimeout(timer);
@@ -427,7 +430,11 @@ async function send(path:string, body:object = {}) {
  try {
   const result = await request<Job>(path, body);
   if (token === operation) accept(result);
- } catch (cause) { message(cause, scanError); schedule(); }
+ } catch (cause) {
+  message(cause, scanError);
+  if (reportId && scanError.value === 'stale_report') invalidatedReport.value = reportId;
+  schedule();
+ }
  finally { busy.value = false; }
 }
 
@@ -456,7 +463,7 @@ async function start(force = false, issue?:Issue) {
 function apply() {
  const value = displayJob.value;
  if (!value || !canApply.value || scanInProgress.value || !fullReport.value || (partial.value && !skipWarnings.value)) return;
- void send(`/jobs/${value.id}/apply`, {revision:fullReport.value.revision, skip_warnings:skipWarnings.value});
+ void send(`/jobs/${value.id}/apply`, {revision:fullReport.value.revision, skip_warnings:skipWarnings.value}, value.id);
 }
 
 watch(() => props.visible, visible => {
@@ -617,10 +624,11 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    </p>
    <template v-else>
     <p v-if="displayJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
-    <p v-else-if="!fullReport&&!scanError" role="status">{{t('Загружаем результаты…')}}</p>
+    <p v-else-if="staleReport">{{t('Запустите новую проверку, чтобы применить изменения.')}}</p>
+    <p v-else-if="!fullReport&&!scanNotice" role="status">{{t('Загружаем результаты…')}}</p>
     <p v-else-if="fullReport&&!fullReport.changed">{{t('Подтверждённых изменений в озвучках нет.')}}</p>
     <p v-else-if="fullReport&&displayJob.folders.length>1">{{t('Изменения будут применены ко всем папкам этой проверки.')}}</p>
-    <div class="scan-apply">
+    <div v-if="canApply||displayJob.status==='applying'" class="scan-apply">
      <label v-if="canApply&&partial"><input v-model="skipWarnings" class="scan-checkbox" type="checkbox"> {{t('Пропустить проблемные файлы и применить подтверждённые изменения')}}</label>
      <button class="primary" type="button" :disabled="!canApply||busy||scanInProgress||(partial&&!skipWarnings)" @click="apply">{{t('Применить изменения')}}</button>
     </div>
@@ -634,7 +642,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
        {{t(['scanning','stopping'].includes(displayJob.status) ? 'Прошло времени: {0}' : 'Затрачено времени: {0}',durationLabel(displayJob.elapsed_seconds))}}
       </p>
      </div>
-     <p v-if="scanError" class="error" role="alert">{{t(errorNames[scanError] || 'Не удалось получить данные проверки.')}}</p>
+     <p v-if="scanNotice" class="error" role="alert">{{t(errorNames[scanNotice] || 'Не удалось получить данные проверки.')}}</p>
     <div class="scan-panel">
      <div v-if="startingHere" class="klm-sync-progress scan-progress-track" role="progressbar" :aria-label="t('Ход проверки')">
       <span class="scan-progress-sweep" aria-hidden="true"></span>
@@ -679,7 +687,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    <p v-if="historyError" class="error" role="alert">{{t('Не удалось получить данные проверки.')}}</p>
    <p v-else-if="!scanHistory" role="status">{{t('Загружаем историю проверок…')}}</p>
    <p v-else-if="!scanHistory.total">{{t('История проверок пока пуста.')}}</p>
-   <p v-if="scanError" class="error" role="alert">{{t(errorNames[scanError] || 'Не удалось получить данные проверки.')}}</p>
+   <p v-if="scanNotice" class="error" role="alert">{{t(errorNames[scanNotice] || 'Не удалось получить данные проверки.')}}</p>
    <ol v-if="scanHistory?.items.length" class="scan-history-list">
     <li v-for="entry in scanHistory.items" :key="entry.id" class="scan-history-row">
      <div class="scan-history-entry">
@@ -711,7 +719,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     <button class="release-secondary" type="button" :disabled="historyLoading||historyPage*scanHistory.per_page>=scanHistory.total" :aria-label="t('Следующая страница')" @click="historyPage++"><ChevronRight :size="18"/></button>
    </nav>
   </section>
-  <p v-if="!folderId&&scanError" class="error" role="alert">{{t(errorNames[scanError] || 'Не удалось получить данные проверки.')}}</p>
+  <p v-if="!folderId&&(scanError||job?.error)" class="error" role="alert">{{t(errorNames[scanError||job?.error||''] || 'Не удалось получить данные проверки.')}}</p>
   <p v-if="error" class="error" role="alert">{{t(errorNames[error] || 'Не удалось получить данные проверки.')}}</p>
 
 
@@ -852,6 +860,11 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 <style scoped>
 .audio-scan { display: grid; grid-template-columns: minmax(0,1fr); gap: 1rem; min-width: 0; --scan-remove-ink:var(--palette-ink-75); }
 :global([data-theme="light"] .audio-scan) { --scan-remove-ink:var(--palette-ink-259); }
+:global([data-theme="light"] :is(.audio-scan,.scan-report-dialog,.scan-source-dialog) .error) {
+ background:var(--palette-surface-299);
+ color:var(--palette-ink-376);
+ border:1px solid var(--palette-line-262);
+}
 .scan-panel { display: grid; gap: 1rem; min-width: 0; margin: 0; }
 .scan-heading, .scan-actions, .scan-apply, .scan-deltas { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 .scan-heading { justify-content: space-between; }

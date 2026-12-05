@@ -2,7 +2,8 @@
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import {cursorTipFromMouse,cursorTipFromKeyboardFocus,titleTipPosition} from './cursorTooltip';
 
-const props = defineProps<{ title: string }>();
+defineOptions({inheritAttrs:false});
+const props = defineProps<{ title: string; pointerOnly?: boolean }>();
 const trigger = ref<HTMLElement | null>(null);
 const truncated = ref(false);
 const visible = ref(false);
@@ -49,9 +50,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="trigger" class="catalog-title-single title-popover-trigger"
+  <span ref="trigger" v-bind="$attrs" class="catalog-title-single title-popover-trigger"
         :class="{ 'is-truncated': truncated }"
-        :tabindex="truncated ? 0 : undefined"
+        :tabindex="truncated&&!pointerOnly ? 0 : undefined"
         :aria-label="truncated ? title : undefined"
         @mouseenter="followPointer" @mousemove="followPointer" @mouseleave="hide" @focus="showForKeyboard" @blur="hide">{{ title }}</span>
   <Teleport to="body">

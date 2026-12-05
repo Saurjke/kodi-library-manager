@@ -70,6 +70,9 @@ def setup(connection):
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_import_names (
         id INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner INTEGER NOT NULL, season INTEGER NOT NULL,
         name TEXT NOT NULL, name_key TEXT NOT NULL, UNIQUE(kind,owner,season,name_key))""")
+    connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_dubbing_overrides (
+        kind TEXT NOT NULL, owner INTEGER NOT NULL, season INTEGER NOT NULL, name_key TEXT NOT NULL,
+        name TEXT, dubbing_type TEXT, PRIMARY KEY(kind,owner,season,name_key))""")
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_applied_file_stamps (
         kind TEXT NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL, stamp TEXT NOT NULL,
         PRIMARY KEY(kind,file_id))""")
@@ -83,22 +86,34 @@ def setup(connection):
                       AND json_extract(g.value,'$.owner') = r.owner
                       AND json_extract(g.value,'$.season') = r.season)
         ORDER BY j.rowid DESC""")
-    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS movie_dubbings_visible AS
-        SELECT id,media_type,media_id,name,'manual' AS source,COALESCE(dubbing_type,klm_dub_type(name)) dubbing_type
+    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS audio_import_display AS
+        SELECT a.id,a.kind,a.owner,a.season,a.name_key,
+               CASE WHEN o.name_key IS NULL THEN a.name ELSE o.name END name,o.dubbing_type
+        FROM audio_import_names a LEFT JOIN audio_dubbing_overrides o USING(kind,owner,season,name_key)
+        WHERE (o.name_key IS NULL OR o.name IS NOT NULL) AND NOT klm_dub_excluded(a.name)""")
+    connection.exec_driver_sql("DROP VIEW IF EXISTS movie_dubbings_visible")
+    connection.exec_driver_sql("DROP VIEW IF EXISTS season_dubbings_visible")
+    connection.exec_driver_sql("""CREATE VIEW movie_dubbings_visible AS
+        SELECT id,media_type,media_id,name,'manual' AS source,COALESCE(dubbing_type,klm_dub_type(name)) dubbing_type,
+               klm_dub_key(name) AS name_key
         FROM dubbings WHERE media_type='movie' AND NOT klm_dub_excluded(name)
         UNION ALL
-        SELECT -a.id,'movie',a.owner,a.name,'file',klm_dub_type(a.name) FROM audio_import_names a
-        WHERE a.kind='movies' AND NOT klm_dub_excluded(a.name)
+        SELECT -a.id,'movie',a.owner,a.name,'file',COALESCE(a.dubbing_type,klm_dub_type(a.name)),a.name_key
+        FROM audio_import_display a WHERE a.kind='movies'
         AND NOT EXISTS (SELECT 1 FROM dubbings d WHERE d.media_type='movie' AND d.media_id=a.owner
-                        AND klm_dub_key(d.name)=a.name_key)""")
-    connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS season_dubbings_visible AS
+                        AND klm_dub_key(d.name)=klm_dub_key(a.name))
+        AND NOT EXISTS (SELECT 1 FROM audio_import_display b WHERE b.kind=a.kind AND b.owner=a.owner
+                        AND b.season=a.season AND b.id<a.id AND klm_dub_key(b.name)=klm_dub_key(a.name))""")
+    connection.exec_driver_sql("""CREATE VIEW season_dubbings_visible AS
         SELECT id,show_id,season_number,name,position,dubbing_type,'manual' AS source FROM season_dubbings
         WHERE NOT klm_dub_excluded(name)
         UNION ALL
-        SELECT -a.id,a.owner,a.season,a.name,1000,NULL,'file' FROM audio_import_names a
-        WHERE a.kind='series' AND NOT klm_dub_excluded(a.name)
+        SELECT -a.id,a.owner,a.season,a.name,1000,a.dubbing_type,'file'
+        FROM audio_import_display a WHERE a.kind='series'
         AND NOT EXISTS (SELECT 1 FROM season_dubbings d WHERE d.show_id=a.owner AND d.season_number=a.season
-                        AND klm_dub_key(d.name)=a.name_key)""")
+                        AND klm_dub_key(d.name)=klm_dub_key(a.name))
+        AND NOT EXISTS (SELECT 1 FROM audio_import_display b WHERE b.kind=a.kind AND b.owner=a.owner
+                        AND b.season=a.season AND b.id<a.id AND klm_dub_key(b.name)=klm_dub_key(a.name))""")
 
 
 def mark_interrupted():
@@ -374,7 +389,8 @@ def recent_jobs(folder_id=None):
             scoped_jobs + " ORDER BY j.rowid DESC LIMIT 10"), params).mappings()]
         if source:
             candidates = connection.execute(text(scoped_jobs + """
-                AND j.status IN ('ready','stopped') AND j.pending IS NOT 0 ORDER BY j.rowid DESC"""), params).mappings()
+                AND j.status IN ('ready','stopped') AND j.pending IS NOT 0
+                AND j.error IS NOT 'stale_report' ORDER BY j.rowid DESC"""), params).mappings()
             pending = next((dict(row) for row in candidates if has_pending_changes(connection, row["id"])), None)
             if pending:
                 match = next((row for row in recent if row["id"] == pending["id"]), None)
@@ -405,6 +421,7 @@ def history_page(page):
 def update(job_id, status, *, summary=None, error=None):
     with sqlite_engine.begin() as connection:
         connection.execute(text("""UPDATE audio_scan_jobs SET status=:status,summary=:summary,error=:error,
+            pending=CASE WHEN :error='stale_report' THEN 0 ELSE pending END,
             finished_at=CASE WHEN :status IN ('ready','stopped','failed') THEN COALESCE(finished_at,CURRENT_TIMESTAMP)
                              ELSE finished_at END WHERE id=:id"""),
                            {"id": job_id, "status": status, "summary": json.dumps(summary) if summary is not None else None,
@@ -612,6 +629,9 @@ def differences(connection, found):
     imported = defaultdict(dict)
     for row in connection.execute(text("SELECT * FROM audio_import_names WHERE NOT klm_dub_excluded(name)")).mappings():
         imported[group(row)][row["name_key"]] = row["name"]
+    overrides = defaultdict(dict)
+    for row in connection.execute(text("SELECT * FROM audio_dubbing_overrides")).mappings():
+        overrides[group(row)][row["name_key"]] = row["name"]
     manual = defaultdict(dict)
     for row in connection.execute(text("""SELECT 'movies' kind,media_id owner,-1 season,name FROM dubbings
         WHERE media_type='movie' AND NOT klm_dub_excluded(name)
@@ -630,11 +650,12 @@ def differences(connection, found):
         for row in current:
             file_names = {name_key(track["name"]): track["name"] for track in row["tracks"] if track["name"]}
             names.update({k: imported[key].get(k, v) for k, v in file_names.items()})
-            for name in file_names:
-                coverage[name] += 1
+            labels = {name_key(label) for k, raw in file_names.items() if (label := overrides[key].get(k, raw))}
+            for label_key in labels:
+                coverage[label_key] += 1
         after = names if reliable else imported[key] | names
-        before_view = manual[key] | {k: name for k, name in imported[key].items() if k not in manual[key]}
-        after_view = manual[key] | {k: name for k, name in after.items() if k not in manual[key]}
+        before_view = visible_names(imported[key], overrides[key], manual[key])
+        after_view = visible_names(after, overrides[key], manual[key])
         added = [name for k, name in after_view.items() if k not in before_view]
         removed = [name for k, name in before_view.items() if k not in after_view]
         comparison = bool(imported[key] and (added or removed) and any(
@@ -647,8 +668,16 @@ def differences(connection, found):
                        "before": list(before_view.values()), "after": list(after_view.values()),
                        "added": added, "removed": removed, "next": after,
                        "changes": after != imported[key], "comparison": comparison,
-                       "coverage": [{"name": after_view[k], "files": n} for k, n in coverage.items()]})
+                       "coverage": [{"name": after_view[k], "files": n} for k, n in coverage.items() if k in after_view]})
     return groups
+
+
+def visible_names(imported, overrides, manual):
+    names = manual.copy()
+    for key, raw in imported.items():
+        if label := overrides.get(key, raw):
+            names.setdefault(name_key(label), label)
+    return names
 
 
 def has_pending_changes(connection, job_id):
@@ -703,7 +732,8 @@ def report(job_id, page, warnings=False, folder_id=None, *, review=False):
         changes = [row for row in groups if row["changes"] or not row["reliable"]]
         if not review:
             groups = changes
-        return {"total": len(groups), "changed": sum(row["changes"] for row in groups),
+        changed = 0 if current["error"] == "stale_report" else sum(row["changes"] for row in groups)
+        return {"total": len(groups), "changed": changed,
                 "partial": any(not row["reliable"] for row in groups),
                 "revision": signature(changes),
                 "items": [public_diff(row) for row in groups[offset:offset + 30]]}
@@ -725,6 +755,8 @@ def apply(job_id, skip_warnings, revision):
             return None
         if current["status"] in {"applied", "applying"}:
             return current
+        if current["error"] == "stale_report":
+            raise ProbeError("stale_report")
         if current["status"] not in {"ready", "stopped"}:
             raise ProbeError("not_ready")
         if not skip_warnings and (current["processed"] < current["total"]

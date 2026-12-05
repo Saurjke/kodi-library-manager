@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Kodi Library Manager API", version="1.11.5", lifespan=lifespan)
+app = FastAPI(title="Kodi Library Manager API", version="1.12.0", lifespan=lifespan)
 app.include_router(router, prefix="/api")
 app.include_router(audio_scan_router, prefix="/api")
 

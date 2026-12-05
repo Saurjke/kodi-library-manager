@@ -5,7 +5,7 @@ from app.services.hdr_analytics import hdr_bucket
 from app.repositories.kodi_repository import KodiRepository
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
-from app.services.catalog_filters import RESOLUTION_RANK, video_filter_clauses
+from app.services.catalog_filters import MOVIE_DUB_COUNT, catalog_facets, catalog_order, video_filter_clauses
 from sqlalchemy import text
 from datetime import datetime, timezone
 
@@ -46,7 +46,8 @@ class SystemService:
                 except: pass
                 c.execute(text("""INSERT INTO movies(id,title,year,plot,premiered,runtime,genres,rating,votes,poster,fanart,resolution,video_codec,hdr,file_path,date_added,play_count,imdb_id,tmdb_id,synced_at,set_id,resume_seconds) VALUES(:id,:title,:year,:plot,:premiered,:runtime,:genres,:rating,:votes,:poster,:fanart,:resolution,:video_codec,:hdr,:file_path,:date_added,:play_count,:imdb_id,:tmdb_id,:synced_at,:set_id,:resume_seconds)"""), {"id":r['idMovie'],"title":r.get('title'),"year":year,"plot":r.get('plot'),"premiered":r.get('premiered'),"runtime":r.get('runtime'),"genres":r.get('genres'),"rating":r.get('rating'),"votes":r.get('votes'),"poster":r.get('poster'),"fanart":r.get('fanart'),"resolution":resolution,"video_codec":r.get('video_codec'),"hdr":r.get('hdr'),"file_path":(r.get('strPath') or '')+(r.get('strFilename') or ''),"date_added":r.get('dateAdded'),"play_count":r.get('playCount'),"imdb_id":r.get('imdb_id'),"tmdb_id":r.get('tmdb_id'),"synced_at":now,"set_id":r.get('set_id'),"resume_seconds":r.get('resume_seconds')})
                 c.execute(text('UPDATE movies SET last_played=:played WHERE id=:id'),{'played':r.get('last_played'),'id':r['idMovie']})
-                c.execute(text('UPDATE movies SET hdr_detail=:detail,age_rating=:age WHERE id=:id'),{'detail':r.get('hdr_detail'),'age':r.get('age_rating'),'id':r['idMovie']})
+                c.execute(text('UPDATE movies SET hdr_detail=:detail,age_rating=:age,original_title=:original WHERE id=:id'),
+                          {'detail':r.get('hdr_detail'),'age':r.get('age_rating'),'original':r.get('original_title'),'id':r['idMovie']})
                 c.execute(text('UPDATE movies SET open_matte=:flag WHERE id=:id'),{'flag':int(r['idMovie'] in open_matte_ids),'id':r['idMovie']})
             duplicates.index_table(c, 'movies')
             extra = write_extended_catalog(c, extended_catalog)
@@ -57,8 +58,6 @@ class SystemService:
             logger.exception("Could not start the poster scan after synchronization")
         return {"extended":extra,"success":True,"synced_count":len(rows),"database":info['database'],"synced_at":now}
     def list_movies(self,q=None,page=1,per_page=50,sort='title',filters=None,collection_id=None,year='',genre='',desc=False):
-        allowed={'title':'title','year':'year','rating':'rating'}
-        order=(RESOLUTION_RANK if sort=='resolution' else allowed.get(sort,'title'))+(' DESC' if desc else ' ASC')+', title COLLATE NOCASE ASC, id ASC'
         where="WHERE instr(klm_casefold(COALESCE(title,'')), klm_casefold(:q)) > 0" if q else ''
         params={'q':q} if q else {}
         conditions=[]
@@ -83,19 +82,20 @@ class SystemService:
             params['collection_id'] = collection_id
         if conditions: where += (' AND ' if where else 'WHERE ') + ' AND '.join(conditions)
 
-        if 'new' in filters and sort!='resolution': order='datetime(date_added) DESC, id DESC'
-        if 'watching' in filters and sort=='title' and not desc: order='datetime(last_played) DESC, id DESC'
+        order = catalog_order(sort, desc, filters, MOVIE_DUB_COUNT)
         with sqlite_engine.connect() as c:
             if duplicate_filter:
                 c.execute(text('BEGIN'))
             scanning = duplicate_filter and duplicates.scan_pending()
+            years, genres = catalog_facets(c, "movies")
             total=c.execute(text(f"SELECT COUNT(*) FROM movies {where}"),params).scalar_one()
             if 'new' in filters: total=min(total,35)
             items=[dict(x) for x in c.execute(text(duplicates.page_sql('movies', where, order, duplicate_filter)),{**params,'limit':max(0,min(per_page,total-(page-1)*per_page)),'offset':(page-1)*per_page}).mappings()]
         with sqlite_engine.connect() as c:
             for item in items:
                 item['dubbing_count']=c.execute(text("SELECT COUNT(*) FROM movie_dubbings_visible WHERE media_id=:id"),{'id':item['id']}).scalar_one()
-        return {"items":items,"total":total,"page":page,"per_page":per_page,"pages":(total+per_page-1)//per_page,"duplicates_scanning":scanning}
+        return {"items":items,"total":total,"page":page,"per_page":per_page,"pages":(total+per_page-1)//per_page,
+                "duplicates_scanning":scanning,"years":years,"genres":genres}
     def related_movies(self,movie_id,limit=12):
         with sqlite_engine.connect() as c:
             current=c.execute(text('SELECT id,set_id,genres FROM movies WHERE id=:id'),{'id':movie_id}).mappings().first()
@@ -116,6 +116,7 @@ class SystemService:
     def dashboard(self):
         from collections import Counter
         from datetime import datetime
+        from app.services.catalog_v4 import audio_dashboard, top_dubbings
         # Counts come from live Kodi, while media characteristics come from the last SQLite sync.
         live = None
         live_error = None
@@ -206,5 +207,6 @@ class SystemService:
             'missing_rating':unrated,
             'replacement_total':len(candidates), 'replacement_candidates':candidates,
             'has_cached_data':bool(state),
-            **__import__('app.services.catalog_v4',fromlist=['audio_dashboard']).audio_dashboard(),
+            'top_dubbings':top_dubbings(),
+            **audio_dashboard(),
         }

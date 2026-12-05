@@ -59,15 +59,36 @@ def run_scan(folder_id, kind="all", force=False):
     return wait_job(started["id"], "ready")
 
 
-def test_series_dubbing_badge_indicates_a_season_with_more_dubs(library):
+def test_series_dubbing_badge_counts_unique_names_across_seasons(library):
     engine, _, _ = library
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO episodes_local(id,show_id,season_number,number) VALUES (23,20,2,1)"
         ))
+        connection.execute(text("""INSERT INTO season_dubbings(show_id,season_number,name) VALUES
+            (20,2,'MANUAL SERIES'),(20,2,'Other studio')"""))
     show = catalog_v4.list_shows()["items"][0]
-    assert show["dubbing_label"] == "0+"
-    assert show["dubbing_count"] == 0
+    assert show["dubbing_count"] == 2
+
+
+def test_wall_sorts_dubbing_totals_before_pagination(library, monkeypatch):
+    from app.services import system_service
+
+    engine, _, _ = library
+    monkeypatch.setattr(system_service, "sqlite_engine", engine)
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO movies(id,title,year,premiered) VALUES (11,'Z',2024,'2024-01-01'),(12,'A',2024,'2024-12-01')"))
+        connection.execute(text("INSERT INTO dubbings(media_type,media_id,name) VALUES ('movie',12,'One'),('movie',12,'Two')"))
+        connection.execute(text("INSERT INTO shows(id,title,year) VALUES (30,'A',2024),(40,'Z',2024)"))
+        connection.execute(text("""INSERT INTO season_dubbings(show_id,season_number,name) VALUES
+            (30,1,'One'),(30,2,'ONE'),(30,3,'One'),(40,1,'One'),(40,2,'Two')"""))
+    service = system_service.SystemService()
+    for desc, movie_ids, show_ids in [(True, [12, 10, 11], [40, 30, 20]), (False, [11, 10, 12], [30, 20, 40])]:
+        for page, movie_id in enumerate(movie_ids, start=1):
+            assert service.list_movies(sort="dubbings",desc=desc,page=page,per_page=1)["items"][0]["id"] == movie_id
+        for page, show_id in enumerate(show_ids, start=1):
+            assert catalog_v4.list_shows(sort="dubbings",desc=desc,page=page,per_page=1)["items"][0]["id"] == show_id
+    assert [row["id"] for row in service.list_movies(sort="premiered",desc=True)["items"]][:2] == [12,11]
 
 
 def apply_scan(value, skip=False):
@@ -186,6 +207,32 @@ def test_changed_file_invalidates_report_before_apply(library, monkeypatch):
     audio_scan.apply(scan["id"], False, revision)
     assert wait_job(scan["id"], "ready")["error"] == "stale_report"
     assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie"]
+    assert not any(row.get("pending") for row in audio_scan.recent_jobs(source_id))
+    with pytest.raises(ProbeError, match="stale_report"):
+        audio_scan.apply(scan["id"], True, revision)
+
+
+def test_edit_file_dubbings_merges_names_and_survives_rescan(library, monkeypatch):
+    engine, _, folder_id = library
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track("Raw title"), track("Another raw title")])
+    apply_scan(run_scan(folder_id))
+    movie = {row["name"]: row for row in catalog_v4.dubbings_for("movie", 10)}
+    catalog_v4.update_dubbing(movie["Raw title"]["id"], " manual MOVIE ")
+    catalog_v4.delete_dubbing(movie["Another raw title"]["id"])
+    season = {row["name"]: row for row in catalog_v4.season_dubbings_for_show(20)}
+    items = catalog_v4.save_season_dubbings(20, 1, [
+        {"id": season["Manual series"]["id"], "name": "Manual series", "dubbing_type": "Дубляж"},
+        {"id": season["Raw title"]["id"], "name": "New studio", "dubbing_type": "Дубляж"},
+    ], replace_all=True)["items"]
+    assert {(row["name"], row["source"]) for row in items} == {("Manual series", "manual"), ("New studio", "file")}
+    next_scan = run_scan(folder_id, force=True)
+    assert audio_scan.report(next_scan["id"], 1)["changed"] == 0
+    assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie"]
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO episodes_local(id,show_id,season_number,number) VALUES (23,20,2,1)"))
+        connection.execute(text("INSERT INTO season_dubbings(show_id,season_number,name) VALUES (20,2,'new STUDIO')"))
+    assert next(row for row in catalog_v4.top_dubbings()["series"] if row["name"] == "New studio")["value"] == 1
+    assert catalog_v4.top_dubbings()["movies"] == [{"name": "Manual movie", "value": 1}]
 
 
 def test_unapplied_report_is_recoverable_after_restart_and_newer_checks(library, monkeypatch):

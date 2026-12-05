@@ -1,0 +1,214 @@
+/* Diagram Designer roles, mapped to KLM's surfaces in each theme. */
+main:has(> .dashboard) {--dashboard-gap:22px}
+main:has(> .dashboard) > header {margin-block-end:var(--dashboard-gap)}
+.dashboard {
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--dashboard-gap);
+  --diagram-paper:var(--palette-surface-22);
+  --diagram-ink:var(--palette-ink-01);
+  --diagram-muted:var(--chart-axis-label);
+  --diagram-accent:var(--chart-rating-movie);
+  --diagram-rule:color-mix(in srgb,var(--diagram-accent) 18%,transparent);
+  --diagram-baseline:color-mix(in srgb,var(--diagram-accent) 38%,transparent);
+  --diagram-focus:color-mix(in srgb,var(--diagram-accent) 15%,transparent);
+  --chart-fill:42%;
+  --chart-fill-emphasis:68%;
+}
+.dashboard > *{margin-block:0}
+.dashboard > :is(.klm-platform-grid,.dash-metrics,.dash-panels,.dashboard-chart-pair){row-gap:var(--dashboard-gap)}
+:root[data-theme="light"] .dashboard {
+  --diagram-paper:var(--palette-white);
+  --diagram-ink:var(--ink-light);
+  --diagram-muted:var(--ink-light);
+  --diagram-accent:var(--palette-accent-30);
+}
+.dashboard .analytics-panel {
+  min-width:0;
+  min-height:0;
+  padding:clamp(16px,2vw,24px);
+  border:1px solid var(--surface-border);
+  border-radius:10px;
+  background:var(--diagram-paper);
+  box-shadow:none!important;
+}
+.analytics-panel .panel-heading{align-items:flex-start;gap:12px;margin:0 0 16px}
+.analytics-panel .panel-heading h3{margin:0;font-size:16px;line-height:1.35;font-weight:700}
+.analytics-panel .panel-heading p{margin:4px 0 0;color:var(--diagram-muted);line-height:1.5}
+.analytics-panel .panel-heading > span{flex:none;color:var(--diagram-muted);font-size:11px}
+.analytics-panel .chart-number,.chart-axis-values {
+  font-variant-numeric:tabular-nums;
+}
+.chart-empty,.chart-footnote{
+  margin:12px 0 0;color:var(--diagram-muted);font-size:12px;line-height:1.5;
+}
+.chart-bar-list,.chart-share-legend{list-style:none;padding:0;margin:0}
+.chart-bars{--axis-label-width:min(36%,9.5rem);--axis-number-width:4rem;--chart-row-height:36px}
+.chart-bars-interactive{--chart-action-column:14px}
+.chart-audio_codecs{--chart-tone:var(--chart-series-teal)}
+.chart-audio_channels{--chart-tone:var(--chart-series-violet)}
+.chart-audio_languages{--chart-tone:var(--chart-series-pink)}
+.chart-video-codecs{--chart-tone:var(--chart-series-cyan)}
+.chart-resolution-panel{--chart-bar-thickness:24px}
+.chart-genre-panel{--chart-tone:var(--chart-series-orange)}
+.chart-decade-panel{--chart-tone:var(--chart-series-teal)}
+.chart-top-series{--chart-tone:var(--chart-series-lilac)}
+.chart-top-movies{--chart-tone:var(--chart-series-pink)}
+:is(.chart-genre-panel,.chart-decade-panel,.chart-top-dubbings) .chart-bars{--chart-row-height:30px}
+.chart-bar-row,.chart-bar-axis{
+  display:grid;grid-template-columns:var(--axis-label-width) minmax(0,1fr) var(--axis-number-width) var(--chart-action-column,);
+  column-gap:8px;align-items:center;width:100%;text-align:start;
+}
+.dashboard :is(button.chart-bar-row,button.chart-share-row,button.chart-column,button.chart-series-toggle){
+  border:0;background:transparent;color:inherit;padding:0;font:inherit;box-shadow:none;
+}
+.chart-bar-row{min-height:var(--chart-row-height);border-radius:4px}
+.chart-bar-label,.chart-share-label{
+  display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;
+}
+.chart-bar-label{font-size:12px}
+.chart-bar-row strong{text-align:end;font-size:12px;color:var(--diagram-ink)}
+.chart-row-icon{color:var(--diagram-muted);justify-self:end}
+.chart-bar-track{
+  display:flex;align-items:center;min-height:var(--chart-row-height);border-inline-start:1px solid var(--diagram-baseline);
+  background:linear-gradient(to right,var(--diagram-rule) 1px,transparent 1px) left/25% 100% repeat-x;
+  border-inline-end:1px solid var(--diagram-rule);
+}
+.chart-bar-fill{
+  --bar-tone:var(--chart-tone,var(--diagram-accent));
+  display:block;height:var(--chart-bar-thickness,12px);background:color-mix(in srgb,var(--bar-tone) var(--chart-fill),transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bar-tone) 72%,transparent);border-radius:0 3px 3px 0;
+}
+.chart-bar-focal .chart-bar-fill{--chart-fill:var(--chart-fill-emphasis)}
+.chart-bar-focal strong{color:var(--diagram-accent)}
+.chart-axis-values{
+  position:relative;min-height:20px;border-top:1px solid var(--diagram-baseline);
+  color:var(--diagram-muted);font-size:10px;
+}
+.chart-axis-values > span{position:absolute;top:4px;transform:translateX(-50%)}
+.chart-fill-panel,.chart-fill-panel .chart-bars{display:flex;flex-direction:column}
+.chart-fill-panel .chart-bars,.chart-fill-panel .chart-bar-list{flex:1}
+.chart-fill-panel .chart-bar-list{display:grid;grid-auto-rows:minmax(var(--chart-row-height),1fr)}
+.chart-fill-panel :is(.chart-bar-row,.chart-bar-track){height:100%}
+.chart-share-total{display:flex;align-items:baseline;gap:8px;margin-bottom:12px;color:var(--diagram-muted)}
+.chart-share-total strong{font-size:26px;color:var(--diagram-ink);font-weight:700}
+.chart-share-plot{display:block;width:100%;height:24px;border-radius:3px;overflow:hidden}
+.chart-share-plot rect,.chart-share-row .chart-key{--share-fill:64%}
+.chart-share-plot .chart-share-focal,.chart-share-focal .chart-key{--share-fill:82%}
+.chart-share-plot rect{fill:color-mix(in srgb,var(--chart-share-color) var(--share-fill),transparent)}
+.chart-share-row .chart-key{background:color-mix(in srgb,var(--chart-share-color) var(--share-fill),transparent)}
+.chart-share-plot line{stroke:var(--diagram-paper);stroke-width:1;pointer-events:none}
+.chart-share-plot .is-muted{opacity:.42}
+.chart-share-legend{margin-top:12px;border-top:1px solid var(--diagram-rule)}
+.chart-share-row{
+  display:grid;grid-template-columns:8px minmax(0,1fr) auto 3.75rem;align-items:center;
+  gap:8px;width:100%;min-height:34px;text-align:start;font-size:12px;
+}
+.dashboard button.chart-share-row{grid-template-columns:8px minmax(0,1fr) auto 3.75rem 14px;padding-block:4px;font-size:12px}
+.chart-share-legend li+li{border-top:1px solid var(--diagram-rule)}
+.chart-share-percent{text-align:end;color:var(--diagram-muted)}
+.chart-key{width:8px;height:8px;border-radius:2px;display:inline-block}
+.chart-share-row.is-active,.dashboard :is(button.chart-share-row,button.chart-bar-row):hover{
+  background:var(--diagram-focus);filter:none;
+}
+.chart-comparison{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));
+  gap:16px;margin-block:16px 8px;
+}
+.chart-comparison h4{margin:0 0 4px;font-size:12px;font-weight:650}
+.chart-series-controls{display:flex;flex-wrap:wrap;gap:8px;padding-block:4px}
+.dashboard button.chart-series-toggle{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 8px;min-height:32px;
+  border:1px solid var(--diagram-rule);border-radius:6px;font-size:12px;
+}
+.chart-series-toggle .chart-key{background:var(--chart-column-tone,var(--diagram-accent))}
+.chart-series-toggle[aria-pressed=false] .chart-key{background:transparent;border:1px solid var(--diagram-muted)}
+.chart-series-toggle[aria-pressed=false] span{text-decoration:line-through;color:var(--diagram-muted)}
+.chart-column-scroll{overflow:auto;padding:16px 0 4px;scrollbar-width:thin}
+.chart-columns{--plot-height:116px;display:flex;gap:8px;min-width:calc(38px + var(--chart-column-slots,var(--chart-columns))*1.6rem)}
+.chart-column-scale{
+  position:relative;height:var(--plot-height);width:30px;flex:none;
+  text-align:end;font-size:10px;line-height:1;color:var(--diagram-muted);
+}
+.chart-column-scale > span{position:absolute;right:0;transform:translateY(-50%)}
+.chart-column-plot{
+  position:relative;display:grid;grid-template-columns:repeat(var(--chart-column-slots,var(--chart-columns)),minmax(0,1fr));flex:1;
+  background:linear-gradient(to bottom,var(--diagram-rule) 1px,transparent 1px) left top/100% calc(var(--plot-height)/4) repeat-y;
+  background-clip:border-box;isolation:isolate;
+}
+.chart-column-plot::after{
+  content:"";position:absolute;inset:var(--plot-height) 0 0;z-index:-1;background:var(--diagram-paper);
+}
+.chart-column{
+  display:grid;grid-template-rows:var(--plot-height) auto;min-width:0;text-align:center;align-content:start;
+}
+.chart-column-track{position:relative;display:block;border-bottom:1px solid var(--diagram-baseline)}
+.chart-column-track strong{
+  position:absolute;bottom:calc(var(--chart-height) + 2px);left:0;right:0;font-size:10px;
+  line-height:1;color:var(--diagram-ink);white-space:nowrap;
+}
+.chart-column-fill{
+  --column-tone:var(--chart-column-tone,var(--diagram-accent));
+  position:absolute;bottom:0;left:17%;width:66%;height:var(--chart-height);
+  background:color-mix(in srgb,var(--column-tone) var(--chart-fill),transparent);
+  border:1px solid color-mix(in srgb,var(--column-tone) 72%,transparent);border-bottom:0;border-radius:3px 3px 0 0;
+}
+.chart-column-focal .chart-column-fill{--chart-fill:var(--chart-fill-emphasis)}
+.chart-column.is-active .chart-column-track,.dashboard button.chart-column:hover .chart-column-track{
+  background:var(--diagram-focus);filter:none;
+}
+.chart-column-label{font-size:10px;color:var(--diagram-muted);padding:5px 1px;line-height:1.25;overflow-wrap:anywhere}
+.chart-column-row+.chart-column-row{margin-top:12px}
+.chart-rating-detail{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;min-height:36px;
+  border-top:1px solid var(--diagram-rule);padding-top:8px;color:var(--diagram-muted);font-size:12px}
+.chart-rating-detail strong{color:var(--diagram-ink)}
+.chart-year-scroll{overflow:auto;scrollbar-width:thin;padding:2px 2px 0;container-type:inline-size}
+.chart-year-grid{
+  --year-label-width:3rem;
+  --year-gap:5px;
+  --year-cell:clamp(8px,calc((100cqi - var(--year-label-width) - 10 * var(--year-gap))/10),clamp(14px,1.35vw,22px));
+  display:grid;grid-template-columns:max-content repeat(10,var(--year-cell));align-items:center;
+  gap:var(--year-gap);inline-size:max-content;margin-inline:auto;
+}
+@container (max-width:290px){
+  .chart-year-grid{--year-gap:3px}
+}
+.chart-year-row{display:contents}
+.chart-year-row > .chart-number{
+  font-size:11px;color:var(--diagram-muted);white-space:nowrap;text-align:end;
+}
+.dashboard button.chart-year-cell,.chart-year-legend i{
+  background:color-mix(in srgb,var(--chart-series-teal) var(--chart-level),transparent);
+  border:1px solid color-mix(in srgb,var(--chart-series-teal) 25%,transparent);
+}
+.dashboard button.chart-year-cell{
+  inline-size:100%;block-size:var(--year-cell);min-width:0;min-height:0;padding:0;border-radius:3px;cursor:pointer;
+}
+.dashboard button.chart-year-cell:is(:hover,[data-focal=true]){border-color:var(--chart-series-teal)}
+.dashboard button.chart-year-cell:hover{--chart-level:88%}
+.analytics-panel [data-level="0"]{--chart-level:6%}
+.analytics-panel [data-level="1"]{--chart-level:16%}
+.analytics-panel [data-level="2"]{--chart-level:28%}
+.analytics-panel [data-level="3"]{--chart-level:43%}
+.analytics-panel [data-level="4"]{--chart-level:60%}
+.analytics-panel [data-level="5"]{--chart-level:78%}
+.chart-year-footer{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 16px;margin-top:16px;
+  font-size:11px;color:var(--diagram-muted);
+}
+.chart-year-legend{display:inline-flex;align-items:center;gap:4px}
+.chart-year-legend i{width:10px;height:10px;border-radius:2px}
+.dashboard .chart-series-toggle:hover{background:var(--diagram-focus);filter:none}
+.dashboard :is(.chart-bar-row,.chart-share-row,.chart-column,.chart-series-toggle):focus-visible{
+  outline:2px solid var(--focus-outline);outline-offset:-2px;
+}
+.dashboard-chart-pair{display:grid;grid-template-columns:clamp(18rem,42%,28rem) minmax(0,1fr);gap:16px}
+.dashboard-chart-pair .panel-heading p{text-wrap:pretty}
+@media(max-width:980px){.dashboard-chart-pair{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){
+  .analytics-panel .panel-heading{flex-wrap:wrap}
+  .chart-bars{--axis-label-width:min(34%,7rem);--axis-number-width:3rem}
+  .chart-bar-row,.chart-bar-axis{column-gap:4px;grid-template-columns:var(--axis-label-width) minmax(0,1fr) var(--axis-number-width)}
+  .chart-bar-row .chart-row-icon{display:none}
+  .chart-axis-values span:nth-child(even){visibility:hidden}
+  .chart-share-row,.dashboard button.chart-share-row{gap:4px}
+}

@@ -6,7 +6,7 @@ from app.db.kodi import kodi_engine
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
 from app.services.audio_probe import DUBBING_TYPES, excluded_dubbing_name, name_key
-from app.services.catalog_filters import RESOLUTION_RANK, video_filter_clauses
+from app.services.catalog_filters import SHOW_DUB_COUNT, catalog_facets, catalog_order, video_filter_clauses
 
 def year(v):
     try:
@@ -63,7 +63,7 @@ def setup():
         if 'audio_count' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN audio_count INTEGER DEFAULT 0'))
         if 'set_id' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN set_id INTEGER'))
         if 'resume_seconds' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN resume_seconds REAL DEFAULT 0'))
-        for table,extra in [('movies',{'hdr_detail':'TEXT','age_rating':'TEXT','cast_json':'TEXT','open_matte':'INTEGER DEFAULT 0'}),('shows',{'age_rating':'TEXT','cast_json':'TEXT','video_codec':'TEXT','hdr':'TEXT','hdr_detail':'TEXT','imdb_id':'TEXT','tmdb_id':'TEXT'})]:
+        for table,extra in [('movies',{'hdr_detail':'TEXT','age_rating':'TEXT','cast_json':'TEXT','original_title':'TEXT','open_matte':'INTEGER DEFAULT 0'}),('shows',{'age_rating':'TEXT','cast_json':'TEXT','video_codec':'TEXT','hdr':'TEXT','hdr_detail':'TEXT','imdb_id':'TEXT','tmdb_id':'TEXT','original_title':'TEXT','premiered':'TEXT'})]:
             present={x[1] for x in c.execute(text(f'PRAGMA table_info({table})'))}
             for column,kind in extra.items():
                 if column not in present:c.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {kind}'))
@@ -89,7 +89,7 @@ def read_extended_catalog():
        (SELECT a.url FROM art a WHERE a.media_type='set' AND a.media_id=s.idSet AND a.type='poster' LIMIT 1) poster,
        (SELECT a.url FROM art a WHERE a.media_type='set' AND a.media_id=s.idSet AND a.type='fanart' LIMIT 1) fanart
        FROM sets s WHERE EXISTS(SELECT 1 FROM movie m WHERE m.idSet=s.idSet)""")
-    shows=query_all("""SELECT t.idShow id,t.c00 title,t.c01 plot,t.c05 premiered,t.c13 age_rating,
+    shows=query_all("""SELECT t.idShow id,t.c00 title,t.c09 original_title,t.c01 plot,t.c05 premiered,t.c13 age_rating,
        (SELECT MAX(f.dateAdded) FROM episode e JOIN files f ON f.idFile=e.idFile WHERE e.idShow=t.idShow) date_added,
        (SELECT MAX(f.lastPlayed) FROM episode e JOIN files f ON f.idFile=e.idFile WHERE e.idShow=t.idShow) last_played,
        (SELECT COUNT(*) FROM episode e JOIN bookmark b ON b.idFile=e.idFile AND b.type=1 AND b.timeInSeconds>0 JOIN files f ON f.idFile=e.idFile WHERE e.idShow=t.idShow AND COALESCE(f.playCount,0)=0) in_progress,
@@ -149,10 +149,10 @@ def write_extended_catalog(connection, snapshot):
     # Keep manual ffprobe results for unchanged media IDs; Kodi tracks replace Kodi-only records.
     connection.execute(text("DELETE FROM audio_tracks WHERE source='kodi'"))
     for s in shows:
-        connection.execute(text('INSERT INTO shows(id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,audio_count,date_added,in_progress) VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,0,:date_added,:in_progress)'),{**s,'year':year(s['premiered']),'sc':sncount[s['id']],'ec':epcount[s['id']],'resolution':res(heights.get(s['id']))})
+        connection.execute(text('INSERT INTO shows(id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,audio_count,date_added,in_progress) VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,0,:date_added,:in_progress)'),{**s,'year':year(s['premiered']),'sc':sncount.get(s['id'],0),'ec':epcount[s['id']],'resolution':res(heights.get(s['id']))})
         connection.execute(text('UPDATE shows SET last_played=:played WHERE id=:id'),{'played':s.get('last_played'),'id':s['id']})
         connection.execute(text('UPDATE shows SET imdb_id=:imdb,tmdb_id=:tmdb WHERE id=:id'),{'imdb':s.get('imdb_id'),'tmdb':s.get('tmdb_id'),'id':s['id']})
-        connection.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'id':s['id']})
+        connection.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr,original_title=:original,premiered=:premiered WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'original':s.get('original_title'),'premiered':s.get('premiered'),'id':s['id']})
     for s in seasons:connection.execute(text('INSERT INTO seasons_local VALUES (:id,:show_id,:number,:name,:plot,:poster)'),s)
     for e in episodes:
         connection.execute(text('INSERT INTO episodes_local(id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,audio_count,resume_seconds,date_added) VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,:resolution,:audio_count,:resume_seconds,:date_added)'),{**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),'audio_count':counts[('episode',e['id'])]})
@@ -168,10 +168,11 @@ def write_extended_catalog(connection, snapshot):
     connection.execute(text("DELETE FROM scan_info WHERE media_type='episode' AND NOT EXISTS (SELECT 1 FROM episodes_local e WHERE e.id=scan_info.media_id)"))
     connection.execute(text("DELETE FROM season_dubbings WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbings.show_id) OR NOT EXISTS (SELECT 1 FROM seasons_local s WHERE s.show_id=season_dubbings.show_id AND s.number=season_dubbings.season_number)"))
     connection.execute(text("DELETE FROM season_dubbing_migrations WHERE NOT EXISTS (SELECT 1 FROM shows s WHERE s.id=season_dubbing_migrations.show_id)"))
-    connection.execute(text("""DELETE FROM audio_import_names WHERE
-        (kind='movies' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id=audio_import_names.owner))
-        OR (kind='series' AND NOT EXISTS (SELECT 1 FROM episodes_local e
-            WHERE e.show_id=audio_import_names.owner AND COALESCE(e.season_number,0)=audio_import_names.season))"""))
+    for table in ("audio_import_names", "audio_dubbing_overrides"):
+        connection.execute(text(f"""DELETE FROM {table} WHERE
+            (kind='movies' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id={table}.owner))
+            OR (kind='series' AND NOT EXISTS (SELECT 1 FROM episodes_local e
+                WHERE e.show_id={table}.owner AND COALESCE(e.season_number,0)={table}.season))"""))
     for (media_type,media_id),n in counts.items():
         table='movies' if media_type=='movie' else 'episodes_local'
         connection.execute(text(f'UPDATE {table} SET audio_count=:n WHERE id=:id'),{'n':n,'id':media_id})
@@ -203,16 +204,14 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
     if 'watching' in filters:clauses.append('in_progress > 0')
     if 'cartoons' in filters:clauses.append("(LOWER(COALESCE(genres,'')) LIKE '%мульт%' OR LOWER(COALESCE(genres,'')) LIKE '%animation%' OR LOWER(COALESCE(genres,'')) LIKE '%анимац%')")
     where='WHERE '+' AND '.join(clauses) if clauses else ''
-    order={'new':'date_added','rating':'rating','year':'year','title':'title COLLATE NOCASE','resolution':RESOLUTION_RANK}.get(sort,'title COLLATE NOCASE') + (' DESC' if desc else ' ASC') + ', title COLLATE NOCASE ASC, id ASC'
-    if 'new' in filters and sort!='resolution':order='datetime(date_added) DESC, id DESC'
-    if 'watching' in filters and sort=='title' and not desc:order='datetime(last_played) DESC, id DESC'
+    if sort == "dubbings":
+        migrate_pending_season_dubbings()
+    order = catalog_order(sort, desc, filters, SHOW_DUB_COUNT)
     with sqlite_engine.connect() as c:
         if duplicate_filter:
             c.execute(text('BEGIN'))
         scanning = duplicate_filter and duplicates.scan_pending()
-        years=[r[0] for r in c.execute(text('SELECT DISTINCT year FROM shows WHERE year IS NOT NULL ORDER BY year DESC'))]
-        genre_strings=[r[0] or '' for r in c.execute(text('SELECT genres FROM shows'))]
-        genres=sorted({g.strip() for line in genre_strings for g in line.split(',') if g.strip()},key=str.casefold)
+        years, genres = catalog_facets(c, "shows")
         total=c.execute(text(f'SELECT COUNT(*) FROM shows {where}'),args).scalar_one()
         if 'new' in filters:
             total=min(total,35)
@@ -224,12 +223,8 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
         show['resolution_summary'] = season_resolution_summary(season_rows) or show.get('resolution')
         migrate_season_dubbings(show['id'])
         with sqlite_engine.connect() as db:
-            counts=[int(r[0]) for r in db.execute(text("SELECT COUNT(d.id) FROM (SELECT DISTINCT season_number FROM episodes_local WHERE show_id=:id) seasons LEFT JOIN season_dubbings_visible d ON d.show_id=:id AND d.season_number=seasons.season_number GROUP BY seasons.season_number"),{'id':show['id']})]
             show['dubbing_names']=[r[0] for r in db.execute(text('SELECT name FROM season_dubbings_visible WHERE show_id=:id GROUP BY klm_dub_key(name) ORDER BY MIN(season_number),MIN(position)'),{'id':show['id']})]
-        avg=sum(counts)/len(counts) if counts else 0
-        show['dubbing_count']=int(avg)
-        varies = bool(counts and max(counts) > show['dubbing_count'])
-        show['dubbing_label'] = f"{show['dubbing_count']}{'+' if varies else ''}"
+        show['dubbing_count'] = len(show['dubbing_names'])
     return {'items':rows,'total':total,'page':page,'per_page':per_page,'pages':(total+per_page-1)//per_page,'years':years,'genres':genres,'duplicates_scanning':scanning}
 
 def show_detail(id):
@@ -255,6 +250,33 @@ def audio_dashboard():
     langs=Counter((r['language'] or 'Неизвестно').lower() for r in rows)
     channels=Counter(str(r['channels'])+' каналов' if r['channels'] else 'Неизвестно' for r in rows)
     return {'audio_codecs':[{'name':k,'value':v} for k,v in codecs.most_common(12)],'audio_languages':[{'name':k,'value':v} for k,v in langs.most_common(12)],'audio_channels':[{'name':k,'value':v} for k,v in channels.most_common(12)],'audio_tracks_total':len(rows)}
+
+
+def migrate_pending_season_dubbings():
+    with sqlite_engine.connect() as connection:
+        legacy_shows = connection.execute(text("""SELECT DISTINCT e.show_id
+            FROM dubbings d JOIN episodes_local e ON e.id=d.media_id JOIN shows s ON s.id=e.show_id
+            LEFT JOIN season_dubbing_migrations m ON m.show_id=e.show_id
+            WHERE d.media_type='episode' AND m.show_id IS NULL AND NOT klm_dub_excluded(d.name)""")).scalars().all()
+    for show_id in legacy_shows:
+        migrate_season_dubbings(show_id)
+
+
+def top_dubbings():
+    migrate_pending_season_dubbings()
+    with sqlite_engine.connect() as connection:
+        return {
+            kind: [dict(row) for row in connection.execute(text(f"""
+                SELECT MIN(d.name) AS name, COUNT(DISTINCT media.id) AS value
+                FROM {view} d JOIN {table} media ON media.id=d.{owner}
+                GROUP BY klm_dub_key(d.name)
+                ORDER BY value DESC, klm_dub_key(d.name) LIMIT 10
+            """)).mappings()]
+            for kind, view, table, owner in (
+                ("series", "season_dubbings_visible", "shows", "show_id"),
+                ("movies", "movie_dubbings_visible", "movies", "media_id"),
+            )
+        }
 
 def list_collections(q='', page=1, per_page=50):
     args={'q':q,'limit':per_page,'offset':(page-1)*per_page}
@@ -303,9 +325,15 @@ def migrate_season_dubbings(show_id:int):
 
     Legacy episode records are retained for rollback, but no longer displayed/edited.
     """
+    check = text('SELECT 1 FROM season_dubbing_migrations WHERE show_id=:sid')
+    params = {'sid':show_id}
+    with sqlite_engine.connect() as c:
+        if c.execute(check, params).first():
+            return
     with sqlite_engine.begin() as c:
-        already=c.execute(text('SELECT 1 FROM season_dubbing_migrations WHERE show_id=:sid'),{'sid':show_id}).first()
-        if already:return
+        c.exec_driver_sql("BEGIN IMMEDIATE")
+        if c.execute(check, params).first():
+            return
         rows=c.execute(text("""SELECT e.season_number,e.id episode_id,d.name,d.id dubbing_id
             FROM episodes_local e LEFT JOIN dubbings d ON d.media_type='episode' AND d.media_id=e.id AND NOT klm_dub_excluded(d.name)
             WHERE e.show_id=:sid ORDER BY e.season_number,e.number,e.id,d.id"""),{'sid':show_id}).mappings().all()
@@ -340,8 +368,10 @@ def ordered_dubbings(connection, media_type, media_id):
         rows = connection.execute(text("""SELECT * FROM movie_dubbings_visible
             WHERE media_id=:id ORDER BY source='file',id"""), params).mappings()
         movies = sorted(map(dict, rows), key=lambda row: MOVIE_DUBBING_ORDER.get(row["dubbing_type"], len(DUBBING_TYPES)))
-        keyed = [(row, f"manual:{row['id']}" if row["source"] == "manual" else f"file:{name_key(row['name'])}")
+        keyed = [(row, f"manual:{row['id']}" if row["source"] == "manual" else f"file:{row['name_key']}")
                  for row in movies]
+        for row in movies:
+            row.pop("name_key")
     else:
         rows = connection.execute(text("""SELECT * FROM season_dubbings_visible
             WHERE show_id=:id ORDER BY season_number,position,id"""), params).mappings()
@@ -398,9 +428,9 @@ def validate_dubbing(name, dubbing_type=None):
     if dubbing_type is not None and dubbing_type not in DUBBING_TYPES:
         raise ValueError('Недопустимый тип озвучки')
 
-def save_season_dubbings(show_id:int,season_number:int,entries:list):
+def save_season_dubbings(show_id:int,season_number:int,entries:list,*,replace_all=False,expected_ids=None):
     migrate_season_dubbings(show_id)
-    cleaned=[]
+    by_name={}
     for entry in entries:
         if isinstance(entry,str): entry={'name':entry,'dubbing_type':None}
         if not isinstance(entry,dict): raise ValueError('Некорректная озвучка')
@@ -409,14 +439,49 @@ def save_season_dubbings(show_id:int,season_number:int,entries:list):
         if not name: continue
         if len(name)>200: raise ValueError('Название озвучки слишком длинное')
         validate_dubbing(name,dubbing_type)
-        cleaned.append((name,dubbing_type))
+        key = name_key(name)
+        entry_id = entry.get("id")
+        previous = by_name.get(key)
+        if previous is None or (entry_id is not None and entry_id > 0 and (previous[0] or 0) <= 0):
+            by_name[key] = (entry_id,name,dubbing_type)
+    cleaned = list(by_name.values())
     if len(cleaned)>100: raise ValueError('Не более 100 озвучек на сезон')
     with sqlite_engine.begin() as c:
+        c.exec_driver_sql("BEGIN IMMEDIATE")
         exists=c.execute(text('SELECT 1 FROM episodes_local WHERE show_id=:sid AND season_number=:sn LIMIT 1'),{'sid':show_id,'sn':season_number}).first()
         if not exists:raise LookupError('Сезон не найден')
-        c.execute(text('DELETE FROM season_dubbings WHERE show_id=:sid AND season_number=:sn AND NOT klm_dub_excluded(name)'),{'sid':show_id,'sn':season_number})
-        for pos,(name,dubbing_type) in enumerate(cleaned):
-            c.execute(text('INSERT INTO season_dubbings(show_id,season_number,name,position,dubbing_type) VALUES (:sid,:sn,:name,:pos,:type)'),{'sid':show_id,'sn':season_number,'name':name,'pos':pos,'type':dubbing_type})
+        scope = {"kind": "series", "owner": show_id, "season": season_number}
+        current = {row["id"]: row for row, _ in ordered_dubbings(c, "show", show_id)
+                   if row["season_number"] == season_number}
+        if replace_all and (expected_ids is not None and set(expected_ids) != current.keys()
+                            or any(i is not None and i not in current for i, _, _ in cleaned)):
+            raise ValueError("Список озвучек изменился. Откройте редактирование заново.")
+        if replace_all:
+            kept = {i for i, _, _ in cleaned}
+            for i, row in current.items():
+                if i not in kept and name_key(row["name"]) not in by_name:
+                    hide_file_dubbings(c, scope, row["name"])
+            to_delete = set(i for i in current if i > 0) - kept
+            for i in to_delete:
+                c.execute(text("DELETE FROM season_dubbings WHERE id=:id"), {"id": i})
+        else:
+            c.execute(text("""DELETE FROM season_dubbings WHERE show_id=:owner AND season_number=:season
+                AND NOT klm_dub_excluded(name)"""), scope)
+        for pos,(i,name,dubbing_type) in enumerate(cleaned):
+            params = dict(scope, id=i, name=name, pos=pos, type=dubbing_type)
+            if replace_all and i is not None:
+                row = current[i]
+                if i < 0:
+                    if (name, dubbing_type) != (row["name"], row["dubbing_type"]):
+                        edit_file_dubbing(c, scope, -i, row["name"], name, dubbing_type)
+                else:
+                    if name_key(row["name"]) not in by_name:
+                        hide_file_dubbings(c, scope, row["name"])
+                    c.execute(text("""UPDATE season_dubbings SET name=:name,position=:pos,dubbing_type=:type
+                        WHERE id=:id"""), params)
+            else:
+                c.execute(text("""INSERT INTO season_dubbings(show_id,season_number,name,position,dubbing_type)
+                    VALUES (:owner,:season,:name,:pos,:type)"""), params)
     return {'items':season_dubbings_for_show(show_id)}
 
 def related_shows(show_id:int,limit:int=12):
@@ -445,22 +510,84 @@ def add_dubbing(media_type,media_id,name,dubbing_type=None):
     validate_dubbing(name,dubbing_type)
     table='movies' if media_type=='movie' else 'episodes_local'
     with sqlite_engine.begin() as c:
+        c.exec_driver_sql("BEGIN IMMEDIATE")
         if not c.execute(text(f'SELECT id FROM {table} WHERE id=:id'),{'id':media_id}).first():raise LookupError('Медиафайл не найден')
-        c.execute(text('INSERT INTO dubbings(media_type,media_id,name,dubbing_type) VALUES(:t,:id,:name,:type)'),
-                  {'t':media_type,'id':media_id,'name':name,'type':dubbing_type})
+        params = {'t':media_type,'id':media_id,'name':name,'type':dubbing_type}
+        c.execute(text("""INSERT INTO dubbings(media_type,media_id,name,dubbing_type)
+            SELECT :t,:id,:name,:type WHERE NOT EXISTS (SELECT 1 FROM dubbings WHERE media_type=:t
+                  AND media_id=:id AND klm_dub_key(name)=klm_dub_key(:name))"""), params)
     return dubbings_for(media_type,media_id)
 
-def update_dubbing(dubbing_id,name,dubbing_type=None,*,set_type=False):
+
+def put_file_override(connection, scope, key, name, dubbing_type):
+    connection.execute(text("""INSERT INTO audio_dubbing_overrides(kind,owner,season,name_key,name,dubbing_type)
+        VALUES(:kind,:owner,:season,:key,:name,:type) ON CONFLICT(kind,owner,season,name_key)
+        DO UPDATE SET name=excluded.name,dubbing_type=excluded.dubbing_type"""),
+                       dict(scope, key=key, name=name, type=dubbing_type))
+
+
+def hide_file_dubbings(connection, scope, name):
+    raw_keys = connection.execute(text("""SELECT name_key FROM audio_import_display
+        WHERE kind=:kind AND owner=:owner AND season=:season AND klm_dub_key(name)=:key"""),
+                                  dict(scope, key=name_key(name))).scalars().all()
+    for key in raw_keys:
+        put_file_override(connection, scope, key, None, None)
+
+
+def edit_file_dubbing(connection, scope, import_id, old_name, name, dubbing_type):
+    key = connection.execute(text("SELECT name_key FROM audio_import_names WHERE id=:id"),
+                             {"id": import_id}).scalar_one()
+    if name_key(old_name) != name_key(name):
+        hide_file_dubbings(connection, scope, old_name)
+    put_file_override(connection, scope, key, name, dubbing_type)
+
+
+def movie_file_dubbing(connection, dubbing_id, media_id):
+    row = connection.execute(text("""SELECT owner,name,dubbing_type FROM audio_import_display
+        WHERE kind='movies' AND id=:id AND (:owner IS NULL OR owner=:owner)"""),
+                             {"id": -dubbing_id, "owner": media_id}).mappings().first()
+    if not row:
+        raise LookupError('Запись не найдена')
+    return row, {"kind": "movies", "owner": row["owner"], "season": -1}
+
+
+def update_dubbing(dubbing_id,name,dubbing_type=None,*,set_type=False,media_id=None):
     name=(name or '').strip()
     if not name or len(name)>200:raise ValueError('Укажи название озвучки (до 200 символов)')
     validate_dubbing(name,dubbing_type)
     with sqlite_engine.begin() as c:
+        c.exec_driver_sql("BEGIN IMMEDIATE")
+        if dubbing_id < 0:
+            row, scope = movie_file_dubbing(c, dubbing_id, media_id)
+            edit_file_dubbing(c, scope, -dubbing_id, row["name"], name,
+                              dubbing_type if set_type else row["dubbing_type"])
+            return
+        entry = c.execute(text("SELECT * FROM dubbings WHERE id=:id"), {"id": dubbing_id}).mappings().first()
+        if not entry:
+            raise LookupError('Запись не найдена')
+        if name_key(entry["name"]) != name_key(name):
+            duplicate = c.execute(text("""SELECT 1 FROM dubbings WHERE media_type=:media_type AND media_id=:media_id
+                AND klm_dub_key(name)=:key"""), dict(entry, key=name_key(name))).first()
+            if entry["media_type"] == "movie":
+                hide_file_dubbings(c, {"kind":"movies", "owner":entry["media_id"], "season":-1}, entry["name"])
+            if duplicate:
+                c.execute(text("DELETE FROM dubbings WHERE id=:id"), {"id": dubbing_id})
+                return
         result=c.execute(text('UPDATE dubbings SET name=:name,dubbing_type=CASE WHEN :set_type THEN :type ELSE dubbing_type END WHERE id=:id'),
                          {'id':dubbing_id,'name':name,'type':dubbing_type,'set_type':set_type})
         if not result.rowcount:raise LookupError('Запись не найдена')
 
-def delete_dubbing(dubbing_id):
+def delete_dubbing(dubbing_id,*,media_id=None):
     with sqlite_engine.begin() as c:
+        c.exec_driver_sql("BEGIN IMMEDIATE")
+        if dubbing_id < 0:
+            row, scope = movie_file_dubbing(c, dubbing_id, media_id)
+            hide_file_dubbings(c, scope, row["name"])
+            return
+        row = c.execute(text("SELECT media_id,name FROM dubbings WHERE id=:id AND media_type='movie'"),
+                        {"id": dubbing_id}).mappings().first()
+        if row:
+            hide_file_dubbings(c, {"kind":"movies", "owner":row["media_id"], "season":-1}, row["name"])
         result=c.execute(text('DELETE FROM dubbings WHERE id=:id'),{'id':dubbing_id})
         if not result.rowcount:raise LookupError('Запись не найдена')
 

@@ -4,7 +4,7 @@ import {GripVertical} from '@lucide/vue';
 import {t} from './i18n';
 
 const props = defineProps<{id:number; scope:string; label:string; disabled?:boolean}>();
-const emit = defineEmits<{move:[from:number,to:number]; step:[id:number,direction:number]}>();
+const emit = defineEmits<{move:[from:number,to:number]}>();
 const grabbed = ref(false);
 let pointer: number | null = null;
 let originX = 0;
@@ -46,10 +46,6 @@ function drop(event: PointerEvent) {
   if (destination !== null && !props.disabled) emit('move', props.id, destination);
 }
 
-function step(direction: number) {
-  if (!props.disabled) emit('step', props.id, direction);
-}
-
 onBeforeUnmount(clear);
 </script>
 
@@ -57,9 +53,7 @@ onBeforeUnmount(clear);
   <button type="button" class="season-dubbing-chip dubbing-order-handle" :class="{grabbed}"
     :data-dubbing-handle="id" :data-dubbing-scope="scope" :aria-disabled="disabled||undefined"
     :aria-label="t('Переместить {0}',label)" @pointerdown="begin" @pointermove="drag" @pointerup="drop"
-    @pointercancel="clear" @lostpointercapture="clear"
-    @keydown.left.prevent="step(-1)" @keydown.up.prevent="step(-1)"
-    @keydown.right.prevent="step(1)" @keydown.down.prevent="step(1)">
+    tabindex="-1" @pointercancel="clear" @lostpointercapture="clear">
     <GripVertical :size="14" aria-hidden="true"/>
     <slot>{{label}}</slot>
   </button>

@@ -5,7 +5,7 @@ import {cursorTipFromMouse,cursorTipFromKeyboardFocus} from './cursorTooltip';
 import DubbingOrderHandle from './DubbingOrderHandle.vue';
 type Dubbing = {id?:number,name:string,dubbing_type?:string|null,source?:'manual'|'file'};
 const props=defineProps<{names:(string|Dubbing)[],showAll?:boolean,editing?:boolean,scope?:string,saving?:boolean}>();
-const emit=defineEmits<{move:[from:number,to:number]; step:[id:number,direction:number]}>();
+const emit=defineEmits<{move:[from:number,to:number]}>();
 const names=computed(()=>props.names.map(d=>typeof d==='string'
  ? {id:undefined,name:dubbingLabel(d),dubbing_type:null}
  : {...d,name:dubbingLabel(d.name)}));
@@ -64,7 +64,7 @@ watch(()=>props.editing,conceal);
     <template v-if="names.length">
       <template v-for="(d,i) in names.slice(0,editing?names.length:visible)" :key="d.id??i">
         <DubbingOrderHandle v-if="editing&&scope&&d.id!==undefined&&names.length>1" :id="d.id" :scope="scope" :label="d.name" :disabled="saving"
-          @move="(from,to)=>emit('move',from,to)" @step="(id,direction)=>emit('step',id,direction)"/>
+          @move="(from,to)=>emit('move',from,to)"/>
         <span v-else class="season-dubbing-chip" :tabindex="editing?undefined:0" @mouseenter="reveal($event,tooltipFor(d))"
           @mousemove="reveal($event,tooltipFor(d))" @mouseleave="conceal" @focus="reveal($event,tooltipFor(d))" @blur="conceal">{{d.name}}</span>
       </template>

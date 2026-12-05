@@ -2,11 +2,11 @@
 import {AudioLines} from '@lucide/vue';
 import {t} from './i18n';
 
-defineProps<{count?:number|null; label?:string|null}>();
+defineProps<{count?:number|null}>();
 </script>
 
 <template>
-  <span v-if="count || (label && label !== '0')" class="poster-dubbing" :aria-label="t(label ? 'Озвучек по сезонам: ' : 'Озвучек: ') + (label || count)">
-    <AudioLines class="klm-icon" :size="14" aria-hidden="true"/> {{label || count}}
+  <span v-if="count" class="poster-dubbing" :aria-label="t('Озвучек: ') + count">
+    <AudioLines class="klm-icon" :size="14" aria-hidden="true"/> {{count}}
   </span>
 </template>

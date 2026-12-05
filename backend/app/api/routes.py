@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import schemas
 from app.db.sqlite import sqlite_engine
+from app.services import english_titles
 from app.services.system_service import SystemService
 
 router=APIRouter(); system=SystemService()
@@ -122,7 +123,7 @@ def available_codecs():
     return {'movies':[v['id'] for v in movie_items], 'series':[v['id'] for v in series_items],
             'movies_details':movie_items, 'series_details':series_items}
 
-@router.get('/movies', response_model=schemas.CatalogPage[schemas.MediaSummary], response_model_exclude_unset=True)
+@router.get('/movies', response_model=schemas.MediaPage, response_model_exclude_unset=True)
 def movies(q:str|None=None,page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),sort:str='title',filters:str='',collection_id:int|None=None,year:str='',genre:str='',desc:bool=False): return system.list_movies(q,page,per_page,sort,filters,collection_id,year,genre,desc)
 @router.get('/movies/{movie_id}/related', response_model=schemas.Items[schemas.MediaSummary], response_model_exclude_unset=True)
 def related_movies(movie_id:int):
@@ -132,6 +133,7 @@ def related_movies(movie_id:int):
 def movie_detail(movie_id:int):
     item=system.movie_detail(movie_id)
     if not item: raise HTTPException(status_code=404,detail='Movie not found')
+    item["english_title"] = english_titles.read("movie", movie_id)
     return item
 
 @router.get('/dashboard')
@@ -139,7 +141,7 @@ def dashboard():
     return system.dashboard()
 
 from app.services import catalog_v4
-@router.get('/shows', response_model=schemas.ShowPage, response_model_exclude_unset=True)
+@router.get('/shows', response_model=schemas.MediaPage, response_model_exclude_unset=True)
 def shows(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),filters:str='',year:str='',genre:str='',sort:str='title',desc:bool=False):
     return catalog_v4.list_shows(q,page,per_page,filters,year,genre,sort,desc)
 @router.get('/shows/{show_id}/related', response_model=schemas.Items[schemas.MediaSummary], response_model_exclude_unset=True)
@@ -150,7 +152,30 @@ def related_shows(show_id:int):
 def show_detail(show_id:int):
     result=catalog_v4.show_detail(show_id)
     if result is None:raise HTTPException(404,'Show not found')
+    result["english_title"] = english_titles.read("series", show_id)
     return result
+
+
+class EnglishTitleInput(BaseModel):
+    title: str | None = Field(max_length=300)
+
+
+@router.post("/media/{kind}/{media_id}/english-title/lookup", response_model=schemas.EnglishTitle)
+def lookup_english_title(kind: english_titles.MediaType, media_id: int):
+    result = english_titles.lookup(kind, media_id)
+    if result is None:
+        raise HTTPException(404, "media_not_found")
+    return result
+
+
+@router.put("/media/{kind}/{media_id}/english-title", response_model=schemas.EnglishTitle)
+def set_english_title(kind: english_titles.MediaType, media_id: int, payload: EnglishTitleInput):
+    result = english_titles.set_manual(kind, media_id, payload.title)
+    if result is None:
+        raise HTTPException(404, "media_not_found")
+    return result
+
+
 @router.get('/audio/{media_type}/{media_id}')
 def audio_tracks(media_type:str,media_id:int):
     if media_type not in ('movie','episode'):raise HTTPException(400,'Unsupported type')
@@ -191,12 +216,14 @@ def apply_show_dubbings(show_id:int,data:ApplyDubbingsInput):
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 class SeasonDubbingEntry(BaseModel):
+    id:int|None=None
     name:str=Field(min_length=1,max_length=200)
     dubbing_type:str|None=None
 
 class SeasonDubbingsInput(BaseModel):
     entries:list[SeasonDubbingEntry]|None=None
     names:list[str]|None=None  # Compatibility with earlier clients
+    expected_ids:list[int]|None=None
 
 
 class DubbingOrderInput(BaseModel):
@@ -225,7 +252,10 @@ def get_season_dubbings(show_id:int):
 
 @router.put('/dubbings/shows/{show_id}/seasons/{season_number}', response_model=schemas.Items[schemas.SeasonDubbing], response_model_exclude_unset=True)
 def put_season_dubbings(show_id:int,season_number:int,data:SeasonDubbingsInput):
-    try:return catalog_v4.save_season_dubbings(show_id,season_number,[entry.model_dump() for entry in data.entries] if data.entries is not None else (data.names or []))
+    try:
+        entries = [entry.model_dump() for entry in data.entries] if data.entries is not None else (data.names or [])
+        return catalog_v4.save_season_dubbings(show_id, season_number, entries,
+            replace_all=data.expected_ids is not None, expected_ids=data.expected_ids)
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 @router.get('/dubbings/shows/{show_id}', response_model=schemas.Items[schemas.EpisodeDubbing], response_model_exclude_unset=True)
@@ -243,11 +273,14 @@ def create_dubbing(media_type:str,media_id:int,data:DubbingInput):
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 @router.put('/dubbings/{dubbing_id}')
-def edit_dubbing(dubbing_id:int,data:DubbingInput):
-    try:catalog_v4.update_dubbing(dubbing_id,data.name,data.dubbing_type,set_type='dubbing_type' in data.model_fields_set);return {'ok':True}
+def edit_dubbing(dubbing_id:int,data:DubbingInput,media_id:int|None=None):
+    try:
+        catalog_v4.update_dubbing(dubbing_id,data.name,data.dubbing_type,
+                                  set_type='dubbing_type' in data.model_fields_set,media_id=media_id)
+        return {'ok':True}
     except (ValueError,LookupError) as e:raise HTTPException(400,str(e))
 
 @router.delete('/dubbings/{dubbing_id}')
-def remove_dubbing(dubbing_id:int):
-    try:catalog_v4.delete_dubbing(dubbing_id);return {'ok':True}
+def remove_dubbing(dubbing_id:int,media_id:int|None=None):
+    try:catalog_v4.delete_dubbing(dubbing_id,media_id=media_id);return {'ok':True}
     except LookupError as e:raise HTTPException(404,str(e))

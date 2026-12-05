@@ -2,6 +2,58 @@
 
 All project changes, with the newest release first.
 
+## v1.12.0 — English titles and updated media details
+
+- KLM fills in missing English titles through Wikidata using IDs from Kodi. No token is required, and results are stored locally.
+- English titles can be edited in media details. Manual edits take precedence and survive synchronization.
+- Movie and series synopses fill the available width of the details panel.
+
+## v1.11.11 — Calendar and media detail metadata
+
+- The calendar grid and legend are separated by 16 px.
+- The age rating follows the release year and matches the height of the quality badges.
+- The original title uses a muted color, and genres are separated by slashes.
+- Episode, season, and dubbing counts use icons with tooltips.
+
+## v1.11.10 — Chart alignment and plain ratings
+
+- The calendar grid and its decade labels are centered as a single unit.
+- Horizontal charts use the same label column width. Long labels are truncated and shown in full on hover.
+- Ratings in tables and media details have no fill or border. Text and icon colors match the WALL poster badges.
+- The Year and Genre dropdowns in WALL filters are now 40 px tall.
+
+## v1.11.9 — Media details and WALL catalog controls
+
+- Media details start with the media type, followed by the rating and year, title, technical badges, synopsis, genres, counts, and file path.
+- WALL can sort by release date, title, rating, and dub count in either direction.
+- WALL filters open in a dialog with year, genre, resolution, HDR, video codec, and duplicate filters.
+- Ratings share a palette across posters, tables, and details. Light-theme segmented controls share a hover state.
+- Calendar squares and the legend are centered. The resolution chart bars are twice as thick.
+
+## v1.11.8 — Interactive calendar and media details
+
+- Vertical spacing is consistent across the dashboard.
+- The calendar is centered. Selecting a year opens the movie catalog with its year filter and year sorting enabled.
+- Media details show the rating, year, age classification, and dubbing above the title. Genres follow the synopsis, and episode and season counts sit side by side.
+- Synchronization imports original movie and TV show titles when Kodi supplies them.
+- Synchronization handles shows that have no episodes.
+
+## v1.11.7 — Dub editor and library overview
+
+- File-detected dubs can be edited and removed in movie and TV details. Matching names are merged, and rescans preserve manual edits.
+- Outdated scan reports remain viewable. Applying changes requires a new scan, and the warning is styled for both themes.
+- Added top 10 dub charts for TV and movies. Resolution and release-year charts fill the available panel height.
+- Posters show the exact dub count. Tables display counts above 10 as “9+”.
+- Media detail titles are 40 px and plot summaries are 12 px. Removed arrow-key commands for dub reordering, media tabs, and the calendar.
+
+## v1.11.6 — Library overview charts
+
+- All 11 dashboard charts have been redesigned with translucent colors for light and dark themes.
+- The movie release calendar is compact again, with more room for the neighboring Library composition panel.
+- Top 10 genres and release decades use horizontal bars, with each label, bar, and count on a single row.
+- Movie, TV, and animation rating distributions share a scale. Categories can be toggled and compared by rating range.
+- HDR and library composition charts show each category’s count and share.
+
 ## v1.11.5 — Dashboard consistency and documentation
 
 - Replacement candidates now uses the same panel background as the dashboard charts.

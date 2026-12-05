@@ -58,8 +58,15 @@ export function dubbingLabel(value: string): string {
   return value === 'Русская дорожка' ? t(value) : value;
 }
 
+const channelPlural = new Intl.PluralRules('ru');
+
 export function audioFormatLabel(value: string): string {
-  return language.value === 'en' ? t(value).replace(/^(\d+) каналов$/, '$1 channels') : value;
+  const channels = /^(\d+) каналов$/.exec(value);
+  if (!channels) return t(value);
+  const count = Number(channels[1]);
+  if (language.value === 'en') return count + (count===1 ? ' channel' : ' channels');
+  const form = channelPlural.select(count);
+  return count + (form==='one' ? ' канал' : form==='few' ? ' канала' : ' каналов');
 }
 
 export function decadeLabel(value: string): string {

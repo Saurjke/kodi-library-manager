@@ -10,7 +10,7 @@ RUN python -c "from urllib.request import urlretrieve; urlretrieve('https://code
     && cmake --build build --parallel 2 && cmake --install build
 
 FROM python:3.13-slim-trixie
-LABEL org.opencontainers.image.version="1.11.5"
+LABEL org.opencontainers.image.version="1.12.0"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*

@@ -25,10 +25,12 @@ def init_local_db():
     # New columns/tables are added incrementally; existing user metadata remains intact.
     from app.services.catalog_v4 import setup
     from app.services.audio_scan import setup as setup_audio_scan
+    from app.services.english_titles import setup as setup_english_titles
     from app.services.duplicates import index_table
     setup()
     with sqlite_engine.begin() as connection:
         connection.execute(text('BEGIN IMMEDIATE'))
         setup_audio_scan(connection)
+        setup_english_titles(connection)
         for table in ('movies', 'shows'):
             index_table(connection, table)

@@ -19,7 +19,15 @@ class MediaSummary(StoredRecord):
     genres: str | None = None
 
 
+class EnglishTitle(BaseModel):
+    title: str | None
+    source: Literal["manual", "kodi", "wikidata"] | None
+    lookup_available: bool
+
+
 class MovieDetail(MediaSummary):
+    original_title: str | None = None
+    english_title: EnglishTitle | None = None
     plot: str | None = None
     fanart: str | None = None
     file_path: str | None = None
@@ -40,6 +48,8 @@ class Episode(StoredRecord):
 
 
 class ShowDetail(MediaSummary):
+    original_title: str | None = None
+    english_title: EnglishTitle | None = None
     plot: str | None = None
     fanart: str | None = None
     seasons: list[Season]
@@ -71,7 +81,7 @@ class CatalogPage[T](Items[T]):
     duplicates_scanning: bool = False
 
 
-class ShowPage(CatalogPage[MediaSummary]):
+class MediaPage(CatalogPage[MediaSummary]):
     years: list[int | str]
     genres: list[str]
 
