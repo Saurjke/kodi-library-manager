@@ -1,0 +1,73 @@
+/* Keep focus inside controls whose parents clip the outline. */
+:where(.app > aside a, .chart-bar-row, .chart-share-row, .chart-column, .chart-series-toggle,
+  .chart-year-cell, .dark-select-options [role="option"], .catalog-table > tbody > tr, .scan-row > summary) {
+  --keyboard-focus-offset: -2px;
+}
+
+.app main h1[tabindex="-1"]:focus { outline: none; }
+
+:root :is(.view-switch,.size-switch,.theme-switch,.media-tabs,.season-segment,.year-sort-options)
+  > button:hover:not(.chosen,:disabled) {
+  background: var(--segment-hover-fill);
+  color: var(--segment-hover-ink);
+  filter: none;
+}
+
+/* Secondary actions share their palette across the page, detail toolbars and dialogs. */
+.dashboard-action,
+.release-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  min-height: 40px;
+  padding: .55rem .85rem;
+  border: 1px solid var(--secondary-action-border);
+  border-radius: .62rem;
+  background: var(--secondary-action-fill);
+  color: var(--secondary-action-ink);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-interactive), color var(--motion-interactive),
+    border-color var(--motion-interactive);
+}
+.dashboard-action:hover:not(:disabled,.dashboard-refresh-success,.dashboard-refresh-error),
+.release-secondary:hover:not(:disabled) {
+  background: var(--secondary-action-hover-fill);
+  border-color: var(--secondary-action-hover-border);
+  color: var(--secondary-action-hover-ink);
+  filter: none;
+}
+.release-actions .release-secondary {
+  min-height: 44px;
+  padding: 12px 18px;
+  font-weight: 650;
+}
+
+@layer control-states {
+  :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus {
+    outline: none !important;
+  }
+
+  :root:not([data-input="pointer"])
+    :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--keyboard-focus-color) !important;
+    outline-offset: var(--keyboard-focus-offset, 2px) !important;
+  }
+
+  button:disabled:not([aria-busy="true"]) {
+    background: var(--action-disabled-fill) !important;
+    border-color: transparent !important;
+    color: var(--action-disabled-ink) !important;
+    opacity: 1 !important;
+    box-shadow: inset 0 0 0 1px var(--action-disabled-border) !important;
+    cursor: not-allowed !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+}
+
+@media (forced-colors: active) {
+  :root[data-theme] { --keyboard-focus-color: Highlight; }
+}

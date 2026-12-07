@@ -2,6 +2,32 @@
 
 All project changes, with the newest release first.
 
+## v1.16.0 — Dubbing controls and light-theme badge packs
+
+- The dubbing edit button sits next to the tabs. A help icon explains how to reorder dubbings.
+- Controls and media metadata use KLM's styled tooltips.
+- The light theme includes the Black & White, Pastel, and Light FR Badges packs. Each theme remembers its own choice.
+
+## v1.15.0 — Automatic dubbing updates and dashboard navigation
+
+- Scans save confirmed dubbings automatically. Problem files remain in the report.
+- Back returns directly to the dashboard section from media details and filters opened there.
+- Scan guides explain automatic updates, and dubbing editing uses a compact icon button.
+
+## v1.14.1 — Dashboard layout and quick WALL filter reset
+
+- The candidate count sits beside the heading. The media switch is on the right and reason filters stay on the left.
+- The library composition ring has touching segments and a wider legend.
+- WALL view can clear applied filters with a button next to Filters.
+- Resolution and HDR charts show a pointer cursor. Clicking an HDR segment opens the corresponding catalog filter.
+
+## v1.14.0 — Replacement candidates for movies and shows
+
+- The replacement queue now includes movies and shows using Blu-ray BDMV folders, MP4, or legacy containers.
+- The list shows the number of affected episodes and can be filtered by media type and reason.
+- Audio scanning uses higher-contrast counters and dates. Keyboard focus has a shared blue outline.
+- Catalogs share a view switch, and dialogs and secondary buttons use consistent styles.
+
 ## v1.13.0 — Library composition and responsive dashboard
 
 - Library composition uses a doughnut chart with a legend, count, and share for each category.

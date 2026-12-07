@@ -61,6 +61,9 @@ main:has(> .dashboard) > header {margin-block-end:var(--dashboard-gap)}
 .dashboard :is(button.chart-bar-row,button.chart-share-row,button.chart-column,button.chart-series-toggle){
   border:0;background:transparent;color:inherit;padding:0;font:inherit;box-shadow:none;
 }
+.dashboard :is(button.chart-bar-row,button.chart-share-row),
+.chart-share-interactive .chart-share-plot rect {cursor:pointer}
+.dashboard :is(button.chart-bar-row,button.chart-share-row) .title-popover-trigger {cursor:inherit}
 .chart-bar-row{min-height:var(--chart-row-height);border-radius:4px}
 .chart-bar-label,.chart-share-label{
   display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;
@@ -100,7 +103,7 @@ main:has(> .dashboard) > header {margin-block-end:var(--dashboard-gap)}
 .chart-share-plot rect{fill:var(--share-tone);stroke:var(--share-outline);stroke-width:1}
 .chart-share-row .chart-key{background:var(--share-tone);box-shadow:inset 0 0 0 1px var(--share-outline)}
 .chart-share .is-muted{opacity:.4}
-.chart-share-composition{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:16px}
+.chart-share-composition{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;gap:16px}
 .chart-share-ring{display:block;width:min(100%,14rem);margin-inline:auto;overflow:visible}
 .chart-share-ring circle{fill:none}
 .chart-share-arc-outline{stroke:var(--share-outline);stroke-width:24}
@@ -207,9 +210,6 @@ main:has(> .dashboard) > header {margin-block-end:var(--dashboard-gap)}
 .chart-year-legend{display:inline-flex;align-items:center;gap:4px}
 .chart-year-legend i{width:10px;height:10px;border-radius:2px}
 .dashboard .chart-series-toggle:hover{background:var(--diagram-focus);filter:none}
-.dashboard :is(.chart-bar-row,.chart-share-row,.chart-column,.chart-series-toggle):focus-visible{
-  outline:2px solid var(--focus-outline);outline-offset:-2px;
-}
 .dashboard-chart-pair{display:grid;grid-template-columns:clamp(18rem,42%,28rem) minmax(0,1fr);gap:16px}
 .dashboard-chart-pair .panel-heading p{text-wrap:pretty}
 .dashboard-chart-pair .analytics-panel{container:chart-panel / inline-size}

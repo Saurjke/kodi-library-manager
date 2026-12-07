@@ -15,6 +15,7 @@ class ScanInput(BaseModel):
     kind: Literal["series", "movies", "all"] = "series"
     force: bool = False
     file_id: int | None = Field(default=None, gt=0)
+    auto_apply: bool = False
 
 
 class ApplyInput(BaseModel):
@@ -91,7 +92,9 @@ def latest():
 @router.post("/jobs")
 def start(payload: ScanInput):
     try:
-        return job_response(audio_scan.start(payload.folders, payload.kind, payload.force, payload.file_id))
+        return job_response(audio_scan.start(
+            payload.folders, payload.kind, payload.force, payload.file_id, auto_apply=payload.auto_apply,
+        ))
     except ProbeError as error:
         raise HTTPException(422, error.code) from None
 

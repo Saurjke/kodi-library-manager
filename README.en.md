@@ -19,6 +19,14 @@ Kodi Library Manager (KLM) reads Kodi's video library from MariaDB and keeps a l
 - Add, rename, and reorder dubs manually or review names found in media files. TV dubs are tracked per season, and film dubs per title.
 - Switch between Russian and English, choose light, dark, or system appearance, and read the release history in either language.
 
+## Screenshots
+
+| Screen | Dark theme | Light theme |
+| --- | --- | --- |
+| Dashboard and library overview | ![Dashboard in dark theme](docs/screenshots/dashboard-dark.jpg) | ![Dashboard in light theme](docs/screenshots/dashboard-light.jpg) |
+| Movie catalog in poster wall view | ![Poster wall in dark theme](docs/screenshots/poster-wall-dark.jpg) | ![Poster wall in light theme](docs/screenshots/poster-wall-light.jpg) |
+| Collection with a table of movies | ![Collection in dark theme](docs/screenshots/collection-dark.jpg) | ![Collection in light theme](docs/screenshots/collection-light.jpg) |
+
 ## Install on a NAS or home server
 
 You need Docker with Compose and network access to the MariaDB database used by Kodi. Use an account with read access to that database.
@@ -36,7 +44,7 @@ You need Docker with Compose and network access to the MariaDB database used by 
 
 Keep this service on a trusted network. For remote use, put it behind a VPN or an authenticated HTTPS reverse proxy that protects both the site and `/api/`. When the proxy runs on the NAS, keep the loopback binding and forward the original `Host` and request scheme via `X-Forwarded-Proto`. For Docker Engine versions before 28.0.0, verify that other devices on the LAN cannot reach ports intended to remain local. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
-KLM includes its standard badge styles. If you already have FR-Badges, place those assets in `frontend/public/badges/`.
+KLM includes its standard badges and three light-theme FR Badges packs: Black & White, Pastel, and Light. Place any optional dark-theme FR Badges packs in `frontend/public/badges/`. The bundled assets are provided under the [MIT license](frontend/public/badge-packs/FR-BADGES-LICENSE.txt).
 
 ### Upgrade and roll back
 
@@ -57,7 +65,7 @@ The background request sends only identifiers, and results are stored locally. S
 1. Sync the library, then open **Audio track scan** from the dashboard. KLM discovers NFS paths already present in Kodi's catalog.
 2. Select the folders you want to scan. Use the edit action to narrow a source to a subfolder, or import the `video` section from Kodi's `sources.xml` to use your defined source names and paths. You can also add a catalog path manually.
 3. Start the scan and open a folder to see progress and elapsed time. Completed reports are available from the folder and in the shared scan history.
-4. Review the found dubs and files that need manual attention. Choose **Apply changes** to add the confirmed results to KLM. With a partial season scan, you can apply confirmed tracks while preserving earlier entries.
+4. KLM saves confirmed dubbings automatically when the scan finishes. Review saved dubbings and problem files in **Results**. An incomplete season keeps its earlier dubbings, and stopping a scan leaves the catalog unchanged.
 
 KLM uses `ffprobe` to read audio metadata. The scanner compares file metadata to reuse cached results for unchanged files. A file that is missing on disk but still listed by Kodi appears in the report. Clean the Kodi library and sync KLM to refresh the catalog. Back up `storage/` to retain the reports, imported dubs, and manual entries.
 

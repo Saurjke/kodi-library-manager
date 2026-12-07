@@ -69,6 +69,6 @@ onBeforeUnmount(clear);
 }
 .dubbing-order-handle.grabbed { cursor: grabbing; opacity: .65; }
 .dubbing-order-handle[aria-disabled=true] { cursor: default; }
-.dubbing-order-handle[data-drop-target] { outline: 2px solid var(--focus-outline); outline-offset: 1px; }
+.dubbing-order-handle[data-drop-target] { box-shadow: inset 0 0 0 2px var(--focus-outline); }
 .dubbing-order-handle svg { flex: none; }
 </style>

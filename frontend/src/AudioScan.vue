@@ -2,6 +2,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Files, FileUp, Folder, Info, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
 import {dubbingLabel, locale, t} from './i18n';
+import DialogHeading from './DialogHeading.vue';
 
 type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number; content_kind:'movies'|'series'|'mixed'|null; last_scan_at:string|null; origin:'kodi'|'manual'|'mounted'|'xml'};
 type State = 'scanning' | 'stopping' | 'ready' | 'stopped' | 'applying' | 'applied' | 'failed';
@@ -31,8 +32,6 @@ const folderIds = ref<string[]>([]);
 const job = ref<Job|null>(null);
 const report = ref<Report|null>(null);
 const issues = ref<{total:number; items:Issue[]}|null>(null);
-const fullReport = ref<Report|null>(null);
-const fullWarningCount = ref(0);
 const reportDialog = ref<HTMLDialogElement|null>(null);
 const reportOpen = ref(false);
 const reportTab = ref<'results'|'issues'>('results');
@@ -47,13 +46,11 @@ const historyError = ref('');
 const historyLoading = ref(false);
 const error = ref('');
 const scanError = ref('');
-const invalidatedReport = ref('');
 const busy = ref(false);
 const startingFolders = ref<string[]>([]);
 const historyJob = ref<Job|null>(null);
 const loading = ref(true);
 const folderLoadError = ref('');
-const skipWarnings = ref(false);
 const folderDialog = ref<HTMLDialogElement|null>(null);
 const addFolderButton = ref<HTMLButtonElement|null>(null);
 const editingFolder = ref<FolderItem|null>(null);
@@ -75,9 +72,7 @@ let issueRequest = 0;
 let operation = 0;
 let historyRequest = 0;
 let selectionRequest = 0;
-let fullReportRequest = 0;
 let historyPageRequest = 0;
-let restoreSavedReport = false;
 
 const active = computed(() => ['scanning','stopping','applying'].includes(job.value?.status ?? ''));
 const scanInProgress = computed(() => startingFolders.value.length > 0 || active.value);
@@ -101,12 +96,7 @@ const progress = computed(() => {
 const currentFiles = computed(() => displayJob.value?.current.filter(file => file.folders.includes(props.folderId)) ?? []);
 const percentage = computed(() => percent(progress.value, finished.value));
 const reportFolder = computed(() => historyMode.value || displayJob.value?.folders.length===1 ? '' : props.folderId);
-const staleReport = computed(() => !!displayJob.value && (displayJob.value.error === 'stale_report' ||
- displayJob.value.id === invalidatedReport.value));
 const scanNotice = computed(() => scanError.value || displayJob.value?.error || '');
-const canApply = computed(() => canShowResults.value && !staleReport.value && displayJob.value?.status!=='applied' && !!fullReport.value?.changed);
-const partial = computed(() => !!(displayJob.value &&
- (fullWarningCount.value || displayJob.value.processed < displayJob.value.total || fullReport.value?.partial)));
 const currentScanFolder = computed(() => {
  const ids = startingFolders.value.length ? startingFolders.value : (job.value?.folders ?? []);
  const reading = job.value?.current.flatMap(file => file.folders) ?? [];
@@ -195,7 +185,6 @@ const errorNames: Record<string,string> = {
  apply_failed:'Не удалось применить изменения.',
  not_ready:'Дождитесь окончания текущей операции.',
  stale_report:'После проверки файлы или озвучки изменились. Проверьте изменения ещё раз.',
- confirm_partial:'Подтвердите применение результатов неполной проверки.',
  invalid_nfs_folder:'Введите адрес NFS-папки с локальным IP NAS и путём до папки.',
  unknown_nfs_host:'Сначала синхронизируйте каталог Kodi с файлами с этого NAS.',
  folder_limit:'Можно добавить до 100 папок.',
@@ -226,14 +215,14 @@ function accept(value: Job|null) {
  if (disposed) return;
  const previous = job.value;
  job.value = value;
- if (value && ['ready','stopped','failed'].includes(value.status) &&
-     ((value.id === previous?.id && ['scanning','stopping'].includes(previous.status)) ||
-       (value.id !== previous?.id && startingFolders.value.length))) {
+ const completed = value && ['ready','stopped','failed','applied'].includes(value.status) &&
+  (value.id===previous?.id ? ['scanning','stopping','applying'].includes(previous.status) : startingFolders.value.length>0);
+ if (completed) {
   folderIds.value = folderIds.value.filter(id => !value.folders.includes(id));
  }
  if (historyJob.value?.id === value?.id) historyJob.value = value;
- if (value && ['ready','stopped'].includes(value.status) && previous?.status!==value.status && props.visible) void loadFolders();
- if (value?.status==='applied' && previous?.id===value.id && previous.status!=='applied') emit('applied');
+ if (completed && props.visible) void loadFolders();
+ if (completed && value.status==='applied') emit('applied');
  schedule();
 }
 
@@ -322,15 +311,6 @@ async function loadRecent() {
  try {
   const result = await request<{items:{id:string;status:State;pending?:boolean}[]}>('/jobs?folder_id='+encodeURIComponent(folder));
   if (token !== historyRequest) return;
-  if (restoreSavedReport) {
-   restoreSavedReport = false;
-   const current = result.items[0];
-   const pending = result.items.find(item => item.pending);
-   if (pending && current && !['scanning','stopping','applying'].includes(current.status)) {
-    await selectReport(pending.id);
-    return;
-   }
-  }
   if (!displayJob.value && result.items[0]) await selectReport(result.items[0].id);
  } catch (cause) { if (token === historyRequest) message(cause, scanError); }
 }
@@ -379,25 +359,6 @@ async function openReport(id?:string) {
  reportDialog.value?.focus({preventScroll:true});
 }
 
-async function loadFullReport() {
- const token=++fullReportRequest;
- const value=displayJob.value;
- if(!value||!props.visible||!canShowResults.value||value.status==='applied')return;
- const url='/jobs/'+value.id+'/report';
- try {
-  const [whole,warnings]=await Promise.all([
-   request<Report>(url),
-   value.warnings ? request<{total:number}>(url+'?issues=true') : Promise.resolve({total:0}),
-  ]);
-  if(token===fullReportRequest&&value.id===displayJob.value?.id) {
-   fullReport.value=whole;
-   fullWarningCount.value=warnings.total;
-  }
- } catch(cause) {
-  if(token===fullReportRequest)message(cause,scanError);
- }
-}
-
 async function loadReport(warnings=false) {
  const id = displayJob.value?.id;
  if (!id || !props.visible || !canShowResults.value || !reportOpen.value) return;
@@ -421,7 +382,7 @@ async function loadReport(warnings=false) {
  } catch (cause) { if (isCurrent()) message(cause, loadError); }
 }
 
-async function send(path:string, body:object = {}, reportId?:string) {
+async function send(path:string, body:object = {}) {
  if (busy.value) return;
  const token = ++operation;
  clearTimeout(timer);
@@ -432,7 +393,6 @@ async function send(path:string, body:object = {}, reportId?:string) {
   if (token === operation) accept(result);
  } catch (cause) {
   message(cause, scanError);
-  if (reportId && scanError.value === 'stale_report') invalidatedReport.value = reportId;
   schedule();
  }
  finally { busy.value = false; }
@@ -456,14 +416,8 @@ async function start(force = false, issue?:Issue) {
  if (issue && folder && folder.id !== props.folderId) emit('navigate',folder.id);
  const contentKind = folder?.content_kind;
  const kind = issue?.kind ?? (contentKind === 'movies' || contentKind === 'series' ? contentKind : 'all');
- try { await send('/jobs', {folders:ids, kind, force, file_id:issue?.file_id}); }
+ try { await send('/jobs', {folders:ids, kind, force, file_id:issue?.file_id, auto_apply:true}); }
  finally { startingFolders.value = []; }
-}
-
-function apply() {
- const value = displayJob.value;
- if (!value || !canApply.value || scanInProgress.value || !fullReport.value || (partial.value && !skipWarnings.value)) return;
- void send(`/jobs/${value.id}/apply`, {revision:fullReport.value.revision, skip_warnings:skipWarnings.value}, value.id);
 }
 
 watch(() => props.visible, visible => {
@@ -476,7 +430,6 @@ watch([() => props.visible, () => props.folderId], () => {
  ++historyPageRequest;
  historyPage.value=1;
  scanHistory.value=null;
- restoreSavedReport = props.visible && !!props.folderId;
  scanError.value = '';
  void loadRecent();
  void loadHistory();
@@ -484,11 +437,7 @@ watch([() => props.visible, () => props.folderId], () => {
 watch([() => displayJob.value?.id, () => displayJob.value?.status], () => { if (finished.value) void loadRecent(); });
 watch([() => displayJob.value?.id, () => displayJob.value?.status, reportFolder, () => props.visible], () => {
  page.value = issuePage.value = 1;
- skipWarnings.value = false;
  report.value = issues.value = null;
- fullReport.value=null;
- fullWarningCount.value=0;
- void loadFullReport();
 });
 watch([() => displayJob.value?.id, () => displayJob.value?.status, reportFolder, page, reportOpen], () => { void loadReport(); });
 watch([() => displayJob.value?.id, () => displayJob.value?.status, reportFolder, issuePage, reportOpen], () => { void loadReport(true); });
@@ -527,8 +476,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
     <div class="scan-guide-body">
      <strong id="scan-folders-guide">{{t('Как работает проверка озвучек')}}</strong>
-     <p>{{t('KLM читает названия озвучек из медиафайлов выбранных папок. При повторной проверке результаты для неизменившихся файлов берутся из кэша.') }}</p>
-     <p>{{t('Отметьте нужные папки и нажмите «Сканировать папки». Итоги всех запусков доступны в «Отчёте проверки». Папки можно добавить вручную или через импорт sources.xml.') }}</p>
+     <p>{{t('Отметьте папки и нажмите «Сканировать папки». KLM перечитает новые и изменённые файлы и возьмёт результаты для остальных из кэша.') }}</p>
+     <p>{{t('По завершении KLM сохранит подтверждённые озвучки в каталоге. Проблемные файлы пропускаются и остаются в отчёте проверки.') }}</p>
     </div>
    </div>
    <template v-if="loading&&!folders.length">
@@ -613,8 +562,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
      <div class="scan-guide-body">
       <strong id="scan-folder-guide">{{t('Что делает проверка этой папки')}}</strong>
-      <p>{{t('«Сканировать папку» читает новые и изменённые файлы. Текущую проверку можно остановить. «Перечитать папку без кэша» запускает полную проверку после завершения.') }}</p>
-      <p>{{t('В «Результатах» видны найденные озвучки и файлы для ручной проверки. «Применить изменения» сохраняет подтверждённые озвучки в каталоге для всех папок этого запуска.') }}</p>
+      <p>{{t('«Сканировать папку» проверяет изменения и автоматически сохраняет подтверждённые озвучки. Если остановить проверку, каталог останется прежним.') }}</p>
+      <p>{{t('В «Результатах» видны сохранённые озвучки и проблемные файлы. Во вкладке «Ручная проверка» можно перечитать файл или папку без кэша.') }}</p>
      </div>
     </div>
     <dl class="scan-detail-facts">
@@ -627,28 +576,19 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 
    </template>
   </section>
-  <section v-if="!historyMode&&displayJob&&(canShowResults||displayJob.status==='applying')" class="catalog scan-panel scan-apply-panel">
+  <section v-if="!historyMode&&displayJob&&(canShowResults||displayJob.status==='applying')" class="catalog scan-panel scan-results-panel">
    <div class="scan-heading">
-    <h2>{{t('Обновление каталога')}}</h2>
+    <h2>{{t('Итоги проверки')}}</h2>
     <button v-if="canShowResults" type="button" class="dashboard-action" aria-haspopup="dialog" @click="openReport()">
      <ClipboardList :size="17" aria-hidden="true"/> {{t('Результаты')}}
     </button>
    </div>
-   <p v-if="displayJob.summary" class="scan-summary">
+   <p v-if="displayJob.summary&&(displayJob.summary.added||displayJob.summary.removed)" class="scan-summary">
     <Check :size="18" aria-hidden="true"/>
     {{t('Фильмов обновлено: {0}. Сериалов: {1}. Сезонов: {2}. Добавлено озвучек: {3}. Убрано: {4}.',displayJob.summary.movies,displayJob.summary.shows,displayJob.summary.seasons,displayJob.summary.added,displayJob.summary.removed)}}
    </p>
-   <template v-else>
-    <p v-if="displayJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
-    <p v-else-if="staleReport">{{t('Запустите новую проверку, чтобы применить изменения.')}}</p>
-    <p v-else-if="!fullReport&&!scanNotice" role="status">{{t('Загружаем результаты…')}}</p>
-    <p v-else-if="fullReport&&!fullReport.changed">{{t('Подтверждённых изменений в озвучках нет.')}}</p>
-    <p v-else-if="fullReport&&displayJob.folders.length>1">{{t('Изменения будут применены ко всем папкам этой проверки.')}}</p>
-    <div v-if="canApply||displayJob.status==='applying'" class="scan-apply">
-     <label v-if="canApply&&partial"><input v-model="skipWarnings" class="scan-checkbox" type="checkbox"> {{t('Пропустить проблемные файлы и применить подтверждённые изменения')}}</label>
-     <button class="primary" type="button" :disabled="!canApply||busy||scanInProgress||(partial&&!skipWarnings)" @click="apply">{{t('Применить изменения')}}</button>
-    </div>
-   </template>
+   <p v-else-if="displayJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
+   <p v-else-if="displayJob.status==='applied'">{{t('Подтверждённых изменений в озвучках нет.')}}</p>
   </section>
   <section v-if="selectedFolder" class="catalog scan-panel scan-workspace">
      <div class="scan-workspace-toolbar">
@@ -674,7 +614,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     </div>
     <div class="klm-sync-progress scan-progress-track" role="progressbar"
       :aria-label="t('Ход проверки')" :aria-valuenow="displayJob.status==='applying' ? undefined : percentage">
-     <span v-if="displayJob.status!=='applying'" class="scan-progress-fill" :style="{width:percentage+'%'}"></span>
+     <span v-if="displayJob.status!=='applying'" class="scan-progress-fill" :style="{transform:'scaleX('+percentage/100+')'}"></span>
      <span v-if="folderIsRunning(folderId)" class="scan-progress-sweep" aria-hidden="true"></span>
     </div>
    </div>
@@ -689,12 +629,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      ? t('Читаем аудиодорожки: {0}',currentFiles.map(file => file.title + (file.episode===null ? '' : ' · S'+file.season+' E'+file.episode)).join(' / '))
      : t('Сверяем отпечатки файлов…')}}
    </p>
-   <p v-if="displayJob.status==='ready'&&progress.total>0&&progress.cached===progress.total">{{t('Новых или изменённых файлов нет.')}}</p>
-   <div v-if="finished&&selectedFolder.available&&folderCount(selectedFolder)" class="scan-actions">
-    <button class="release-secondary" type="button" :disabled="scanInProgress||busy||loading" @click="start(true)">
-     {{t('Перечитать папку без кэша')}}
-    </button>
-   </div>
+   <p v-if="finished&&!displayJob.error&&progress.total>0&&progress.cached===progress.total">{{t('Новых или изменённых файлов нет.')}}</p>
 
      </template>
     </div>
@@ -719,14 +654,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
        aria-haspopup="dialog" @click="openReport(entry.id)">{{t('Результаты')}}</button>
      <a v-else-if="currentScanFolder&&entry.id===job?.id&&scanInProgress" class="dashboard-action"
        :href="folderHref(currentScanFolder)" @click.prevent="emit('navigate',currentScanFolder)">{{t('Ход проверки')}}</a>
-     <div v-if="historyJob?.id===entry.id&&(canApply||historyJob.status==='applying')" class="scan-apply scan-history-apply">
-      <p v-if="historyJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
-      <div v-else-if="partial||entry.folders.length>1" class="scan-history-apply-details">
-       <p v-if="entry.folders.length>1">{{t('Изменения будут применены ко всем папкам этой проверки.')}}</p>
-       <label v-if="partial"><input v-model="skipWarnings" class="scan-checkbox" type="checkbox"> {{t('Пропустить проблемные файлы и применить подтверждённые изменения')}}</label>
-      </div>
-      <button class="primary" type="button" :disabled="!canApply||busy||scanInProgress||(partial&&!skipWarnings)" @click="apply">{{t('Применить изменения')}}</button>
-     </div>
     </li>
    </ol>
    <nav v-if="scanHistory&&scanHistory.total>scanHistory.per_page" class="scan-pagination" :aria-label="t('Страницы истории проверок')">
@@ -742,10 +669,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
  </div>
  <dialog ref="reportDialog" class="release-dialog scan-report-dialog" tabindex="-1"
    aria-labelledby="scan-report-title" @close="reportOpen=!!reportDialog?.open">
-  <div class="release-dialog-heading">
-   <h2 id="scan-report-title">{{t('Результаты проверки')}}</h2>
-   <button class="release-close" type="button" :aria-label="t('Закрыть')" @click="reportDialog?.close()">×</button>
-  </div>
+  <DialogHeading title-id="scan-report-title" :title="t('Результаты проверки')" @close="reportDialog?.close()"/>
    <div class="media-tabs scan-detail-tabs" role="group" :aria-label="t('Разделы отчёта')">
     <button type="button" :class="{chosen:reportTab==='results'}" :aria-pressed="reportTab==='results'" @click="reportTab='results'">{{t('Найденные озвучки')}}<span v-if="report" class="scan-tab-count">{{report.total}}</span></button>
     <button type="button" :class="{chosen:reportTab==='issues'}" :aria-pressed="reportTab==='issues'" @click="reportTab='issues'">{{t('Ручная проверка')}}<span v-if="issues" class="scan-tab-count">{{issues.total}}</span></button>
@@ -800,6 +724,11 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 
    </template>
    <template v-if="reportOpen&&reportTab==='issues'">
+    <div v-if="selectedFolder?.available&&folderCount(selectedFolder)" class="scan-actions">
+     <button class="release-secondary" type="button" :disabled="scanInProgress||busy||loading" @click="start(true)">
+      {{t('Перечитать папку без кэша')}}
+     </button>
+    </div>
     <p v-if="!issues&&!reportError" role="status">{{t('Загружаем результаты…')}}</p>
     <p v-else-if="issues&&!issues.total">{{t('Файлов для ручной проверки нет.')}}</p>
     <div v-if="issues?.total" class="scan-issues">
@@ -836,10 +765,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      aria-labelledby="scan-source-title" :aria-describedby="removingFolder ? 'scan-remove-description' : undefined"
      :role="removingFolder ? 'alertdialog' : undefined" :aria-busy="changingFolders"
      @cancel.prevent="closeFolderForm" @close="restoreFolderFocus">
-  <div class="release-dialog-heading">
-   <h2 id="scan-source-title">{{t(removingFolder ? 'Убрать папку из списка?' : editingFolder ? 'Редактировать папку' : 'Добавить папку')}}</h2>
-   <button class="release-close" type="button" :aria-label="t('Закрыть')" :disabled="changingFolders" @click="closeFolderForm">×</button>
-  </div>
+  <DialogHeading title-id="scan-source-title"
+   :title="t(removingFolder ? 'Убрать папку из списка?' : editingFolder ? 'Редактировать папку' : 'Добавить папку')"
+   :close-disabled="changingFolders" @close="closeFolderForm"/>
   <form @submit.prevent="removingFolder ? removeFolder(removingFolder) : saveFolder()">
    <p v-if="removingFolder" id="scan-remove-description">
     {{t(removingFolder.origin==='kodi'
@@ -882,7 +810,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
  border:1px solid var(--palette-line-262);
 }
 .scan-panel { display: grid; gap: 1rem; min-width: 0; margin: 0; }
-.scan-heading, .scan-actions, .scan-apply, .scan-deltas { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.scan-heading, .scan-actions, .scan-deltas { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 .scan-heading { justify-content: space-between; }
 .scan-folders-heading { min-height: 40px; }
 .scan-folders-heading .scan-start-control { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 40px; margin: 0; }
@@ -894,6 +822,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
  border:1px solid color-mix(in srgb,var(--scan-guide-accent) 62%,var(--surface-border));
  border-radius:.75rem;
  overflow:hidden;
+ margin-block-start:.25rem;
  background:color-mix(in srgb,var(--scan-guide-accent) 10%,transparent);
 }
 .scan-guide-folder {--scan-guide-accent:#f6c75d}
@@ -907,8 +836,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
  color:var(--scan-guide-accent);
  background:color-mix(in srgb,var(--scan-guide-accent) 21%,transparent);
 }
-.scan-guide-body {display:grid;gap:.45rem;padding:.85rem 1rem;line-height:1.55;color:var(--status-ink)}
-.scan-guide-body strong {color:var(--status-heading)}
+.scan-guide-body {display:grid;gap:.25rem;padding:.85rem 1rem;color:var(--status-ink)}
+.scan-guide-body strong {color:var(--status-heading);margin-block-end:.35rem}
+.scan-guide-body p {font-size:12px;line-height:1.4}
 .scan-actions button, .scan-heading > :is(button,a), .scan-summary { display: inline-flex; align-items: center; gap: .5rem; }
 .scan-status-link { text-decoration: none; }
 .scan-back { justify-self: start; }
@@ -950,10 +880,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-folder .scan-folder-meta { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: .35rem .6rem; font-variant-numeric: tabular-nums; }
 .scan-folder-meta > span { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
 .scan-folder-divider { inline-size: 1px; block-size: .9rem; background: var(--surface-border); }
-.scan-folder-count { color: var(--palette-ink-142); }
-.scan-folder-date { color: var(--palette-ink-235); }
-:global([data-theme="light"] .scan-folder-count) { color: #03a9f4; }
-:global([data-theme="light"] .scan-folder-date) { color: #00b62c; }
+.scan-folder-count { color: var(--scan-file-ink); }
+.scan-folder-date { color: var(--scan-time-ink); }
+.scan-folder-count svg { color: var(--scan-file-icon); }
+.scan-folder-date svg { color: var(--scan-time-icon); }
 .scan-folder-state { color: var(--status-ink); }
 .audio-scan input.scan-checkbox { appearance: none; flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin: 0; padding: 0; border: 1px solid var(--palette-line-70); border-radius: 4px; background: var(--palette-surface-02); }
 :global([data-theme="light"] .audio-scan input.scan-checkbox:not(:checked)) { background: var(--palette-surface-232); border-color: var(--palette-ink-257); }
@@ -984,7 +914,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-progress-line button { display: inline-flex; align-items: center; gap: .45rem; }
 .scan-progress-track { position: relative; height: .65rem; background: var(--palette-surface-77); }
 :global([data-theme="light"] .scan-progress-track) { background: var(--palette-surface-295); box-shadow: var(--ring-divider); }
-.klm-sync-progress > .scan-progress-fill { background: var(--focus-outline); animation: none; transition: width .45s ease-out; }
+.klm-sync-progress > .scan-progress-fill {
+ width: 100%; background: var(--focus-outline); animation: none;
+ transform-origin: left center; transition: transform .45s ease-out;
+}
 .scan-progress-sweep { position: absolute; inset: 0 auto 0 0; }
 :global([data-theme="light"] .scan-progress-sweep) { background: linear-gradient(90deg,var(--palette-surface-296),var(--palette-surface-297)); }
 @media (prefers-reduced-motion: reduce) {
@@ -996,8 +929,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-history-list, .scan-history-folders { list-style: none; margin: 0; padding: 0; }
 .scan-history-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem; }
 .scan-history-row + .scan-history-row { border-block-start: 1px solid var(--surface-border); }
-.scan-history-apply { flex-basis: 100%; }
-.scan-history-apply-details { display: grid; flex: 1 1 16rem; min-width: 0; gap: .45rem; }
 .scan-history-entry { display: grid; flex: 1 1 14rem; min-width: 0; gap: .35rem; }
 .scan-history-meta, .scan-history-folders, .scan-history-folders > li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
 .scan-history-meta, .scan-history-folders { color: var(--status-ink); font-size: .85rem; }
@@ -1041,9 +972,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-issue-heading { justify-content: space-between; overflow-wrap: anywhere; }
 .scan-issue-list :is(code,small) { color: var(--status-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .scan-retry-file { justify-self: end; }
-.scan-apply { justify-content: space-between; border-block-start: 1px solid var(--surface-border); padding-block-start: 1rem; }
-.scan-apply > button { margin-inline-start: auto; }
-.scan-apply label { display: flex; align-items: center; gap: .5rem; }
 .scan-source-dialog .dubbing-rename-field + .dubbing-rename-field { margin-block-start: .85rem; }
 .scan-source-dialog .release-actions > .primary { margin-inline-start: 0; }
 @media (max-width: 550px) {

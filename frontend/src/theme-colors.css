@@ -2,13 +2,18 @@
 :root {
   --action-accent: #2f75d2;
   --dashboard-success-light: #168459;
-  --media-tab-hover-light: #d3e4fa;
+  --segment-hover-fill: var(--palette-surface-62);
+  --segment-hover-ink: var(--palette-ink-77);
   --media-tab-selected-hover-light: #2464b9;
-  --action-disabled-dark: #29323e;
-  --action-disabled-light: #eef0f2;
-  --action-disabled-fill: var(--action-disabled-dark);
+  --action-disabled-fill: #29323e;
   --action-disabled-border: #3e4a59;
   --action-disabled-ink: #a4afbd;
+  --secondary-action-fill: var(--palette-surface-224);
+  --secondary-action-border: var(--palette-line-185);
+  --secondary-action-ink: var(--palette-ink-250);
+  --secondary-action-hover-fill: var(--palette-surface-62);
+  --secondary-action-hover-border: var(--palette-line-56);
+  --secondary-action-hover-ink: var(--palette-ink-77);
   --chart-axis-label: #90a7bf;
   --chart-grid: #314459;
   --chart-guide: #b3d1ed;
@@ -1063,7 +1068,7 @@
   --shadow-modal: 0 18px 46px rgb(0 0 0 / 38%);
   --shadow-brand-art: 0 3px 10px var(--palette-shadow-07);
   --shadow-empty-art: 0 10px 24px var(--palette-shadow-09);
-  --ring-focus: 0 0 0 3px rgb(115 176 245 / 22%);
+  --keyboard-focus-color: #9ac6ff;
   --ring-selection: 0 0 0 2px rgb(115 176 245 / 36%);
   --ring-divider: inset 0 0 0 1px var(--surface-border);
   --ring-release-node: 0 0 0 3px var(--palette-surface-51);
@@ -1071,6 +1076,10 @@
   --glow-release-marker: 0 0 10px var(--palette-surface-138);
   --surface-border: rgb(154 188 228 / 18%);
   --table-row-highlight: var(--palette-surface-09);
+  --scan-file-ink: var(--palette-ink-142);
+  --scan-time-ink: var(--palette-ink-235);
+  --scan-file-icon: var(--scan-file-ink);
+  --scan-time-icon: var(--scan-time-ink);
   --status-ink: var(--palette-ink-42);
   --status-heading: var(--palette-ink-30);
   --poster-surface: var(--palette-surface-186);
@@ -1088,16 +1097,31 @@
 }
 
 :root[data-theme="light"] {
+  --action-disabled-fill: #eef0f2;
+  --action-disabled-border: #d2d8e1;
+  --action-disabled-ink: #606b7b;
+  --secondary-action-fill: var(--palette-surface-232);
+  --secondary-action-border: var(--palette-line-193);
+  --secondary-action-ink: var(--palette-ink-262);
+  --secondary-action-hover-fill: var(--palette-surface-233);
+  --secondary-action-hover-border: var(--palette-line-194);
+  --secondary-action-hover-ink: var(--palette-ink-264);
   --shadow-sm: 0 2px 6px rgb(60 84 113 / 10%);
   --shadow-md: 0 4px 15px rgb(60 84 113 / 9%);
   --shadow-lg: 0 8px 24px rgb(60 84 113 / 16%);
   --shadow-modal: 0 18px 46px rgb(34 57 85 / 22%);
-  --ring-focus: 0 0 0 3px rgb(52 120 229 / 18%);
+  --keyboard-focus-color: #2257b2;
+  --segment-hover-fill: #d3e4fa;
+  --segment-hover-ink: var(--palette-ink-262);
   --ring-selection: 0 0 0 2px rgb(52 120 229 / 27%);
   --ring-release-node: 0 0 0 3px var(--palette-shadow-28);
   --glow-release-current: var(--ring-release-node), 0 0 12px var(--palette-shadow-29);
   --surface-border: var(--klm-light-border);
   --table-row-highlight: var(--palette-surface-236);
+  --scan-file-ink: #005681;
+  --scan-time-ink: #14623c;
+  --scan-file-icon: #03a9f4;
+  --scan-time-icon: #00b62c;
   --status-ink: var(--ink-light);
   --status-heading: var(--ink-light);
   --poster-surface: var(--palette-surface-302);

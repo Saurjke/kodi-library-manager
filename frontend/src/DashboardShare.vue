@@ -35,16 +35,12 @@ const slices = computed(() => {
   });
 });
 const accent = computed(() => slices.value.find(item => item.name===props.focal && item.share)?.name ?? slices.value[0]?.name);
-const segments = computed(() => slices.value.filter(item => item.share > 0).map(item => {
-  const length = item.share*100;
-  const gap = length < 100 ? Math.min(.9,length/2) : 0;
-  return {...item, dash: `${length-gap} 100`, dashOffset: -(item.offset*100+gap/2)};
-}));
+const segments = computed(() => slices.value.filter(item => item.share > 0));
 const activeSlice = computed(() => slices.value.find(item => item.name===active.value));
 </script>
 
 <template>
-  <div v-if="total" class="chart-share" :class="{'chart-share-composition':ring}">
+  <div v-if="total" class="chart-share" :class="{'chart-share-composition':ring,'chart-share-interactive':interactive}">
     <svg v-if="ring" class="chart-share-ring" viewBox="0 0 120 120" role="img"
       :aria-labelledby="chartId+'-title '+chartId+'-desc'">
       <title :id="chartId+'-title'">{{title}}</title>
@@ -54,7 +50,8 @@ const activeSlice = computed(() => slices.value.find(item => item.name===active.
           :class="{'chart-share-focal':item.name===accent,'is-muted':active!==null&&active!==item.name,'is-active':active===item.name}"
           :style="{'--chart-share-color':item.color}" @mouseenter="hovered=item.name" @mouseleave="hovered=null">
           <circle v-for="line in ['outline','fill']" :key="line" :class="'chart-share-arc-'+line"
-            cx="60" cy="60" r="44" pathLength="100" :stroke-dasharray="item.dash" :stroke-dashoffset="item.dashOffset"/>
+            cx="60" cy="60" r="44" pathLength="100" :stroke-dasharray="`${item.share*100} 100`"
+            :stroke-dashoffset="-item.offset*100"/>
         </g>
       </g>
       <text v-if="activeSlice" class="chart-number" x="60" y="60" dominant-baseline="central"
@@ -67,7 +64,7 @@ const activeSlice = computed(() => slices.value.find(item => item.name===active.
       <rect v-for="item in segments" :key="item.name" :style="{'--chart-share-color':item.color}"
         :x="item.offset*800" y="1" :width="item.share*800" height="22" vector-effect="non-scaling-stroke"
         :class="{'chart-share-focal':item.name===accent,'is-muted':active!==null&&active!==item.name,'is-active':active===item.name}"
-        @mouseenter="hovered=item.name" @mouseleave="hovered=null"/>
+        @mouseenter="hovered=item.name" @mouseleave="hovered=null" @click="interactive && emit('select',item.name)"/>
     </svg>
     <div class="chart-share-annotation">
       <div v-if="ring" class="chart-share-total">

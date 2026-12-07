@@ -6,5 +6,7 @@
 !dist/index.html
 !dist/assets/
 !dist/assets/**
+!dist/badge-packs/
+!dist/badge-packs/**
 !dist/klm-logo.png
 !dist/INTER-LICENSE.txt

@@ -422,13 +422,14 @@ def update(job_id, status, *, summary=None, error=None):
     with sqlite_engine.begin() as connection:
         connection.execute(text("""UPDATE audio_scan_jobs SET status=:status,summary=:summary,error=:error,
             pending=CASE WHEN :error='stale_report' THEN 0 ELSE pending END,
-            finished_at=CASE WHEN :status IN ('ready','stopped','failed') THEN COALESCE(finished_at,CURRENT_TIMESTAMP)
+            finished_at=CASE WHEN :status IN ('ready','stopped','failed','applying') THEN COALESCE(finished_at,CURRENT_TIMESTAMP)
                              ELSE finished_at END WHERE id=:id"""),
                            {"id": job_id, "status": status, "summary": json.dumps(summary) if summary is not None else None,
                             "error": error})
-        if status in {"ready", "stopped"} and error is None:
-            connection.execute(text("UPDATE audio_scan_jobs SET pending=:pending WHERE id=:id"),
-                               {"pending": has_pending_changes(connection, job_id), "id": job_id})
+        if status in {"ready", "stopped", "applying"} and error is None:
+            if status != "applying":
+                connection.execute(text("UPDATE audio_scan_jobs SET pending=:pending WHERE id=:id"),
+                                   {"pending": has_pending_changes(connection, job_id), "id": job_id})
             connection.execute(text("""INSERT INTO audio_scan_folder_history(prefix,finished_at)
                 SELECT r.prefix,j.finished_at FROM audio_scan_folder_runs r
                 JOIN audio_scan_jobs j ON j.id=r.job WHERE r.job=:id AND EXISTS (
@@ -438,7 +439,7 @@ def update(job_id, status, *, summary=None, error=None):
                 ON CONFLICT(prefix) DO UPDATE SET finished_at=MAX(finished_at,excluded.finished_at)"""), {"id": job_id})
 
 
-def start(folder_ids, kind, force=False, file_id=None):
+def start(folder_ids, kind, force=False, file_id=None, *, auto_apply=False):
     global stop_event
     with gate:
         previous = job()
@@ -476,7 +477,7 @@ def start(folder_ids, kind, force=False, file_id=None):
                 VALUES (:job,:folder,:prefix,:total)"""),
                 [{"job":job_id,"folder":source.id,"prefix":source.prefix,"total":totals[source.id]} for source in chosen])
         stop_event = Event()
-        Thread(target=run, args=(job_id, selected, configured, force, stop_event), daemon=True).start()
+        Thread(target=run, args=(job_id, selected, configured, force, stop_event, auto_apply), daemon=True).start()
         return job(job_id)
 
 
@@ -561,7 +562,7 @@ def disk_order(rows, configured):
     return scheduled, keys, {disk: BoundedSemaphore(2) for disk in pending}
 
 
-def run(job_id, rows, configured, force, event):
+def run(job_id, rows, configured, force, event, auto_apply=False):
     try:
         with sqlite_engine.connect() as connection:
             cache = {row["path"]: dict(row) for row in connection.execute(text("SELECT * FROM audio_probe_cache")).mappings()}
@@ -604,7 +605,10 @@ def run(job_id, rows, configured, force, event):
                             stamp=excluded.stamp, tracks=excluded.tracks, metadata_revision=excluded.metadata_revision,
                             updated_at=CURRENT_TIMESTAMP"""), saves)
         with gate:
-            update(job_id, "stopped" if event.is_set() else "ready")
+            status = "stopped" if event.is_set() else "applying" if auto_apply else "ready"
+            update(job_id, status)
+        if status == "applying":
+            save(job_id, "ready", skip_warnings=True, revision=None)
     except Exception:
         log.exception("Audio scan could not finish")
         with gate:
@@ -778,11 +782,12 @@ def save(job_id, previous_status, skip_warnings, revision):
             preview = differences(connection, found)
         preview_rows = [row for row in preview if row["changes"] or not row["reliable"]]
         preview_rows.sort(key=lambda row: (row["title"].casefold(), row["season"]))
-        if signature(preview_rows) != revision:
+        if revision is not None and signature(preview_rows) != revision:
             raise ProbeError("stale_report")
         if not skip_warnings and any(not row["reliable"] for row in preview):
             raise ProbeError("confirm_partial")
         stamps = {}
+        changed_files = []
         for change in preview:
             if not change["changes"]:
                 continue
@@ -797,12 +802,19 @@ def save(job_id, previous_status, skip_warnings, revision):
                 except ProbeError:
                     stamps[path] = None
                 if stamps[path] != row["stamp"]:
-                    raise ProbeError("stale_report")
+                    if revision is not None:
+                        raise ProbeError("stale_report")
+                    changed_files.append({"job": job_id, "kind": row["kind"], "file_id": row["file_id"]})
         with sqlite_engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             changes = differences(connection, found)
             if changes != preview:
                 raise ProbeError("stale_report")
+            if changed_files:
+                connection.execute(text("""UPDATE audio_scan_results SET code='changed', tracks='[]'
+                    WHERE job=:job AND kind=:kind AND file_id=:file_id"""), changed_files)
+                found = evidence(connection, job_id)
+                changes = differences(connection, found)
             current_paths = {(row["kind"], row["file_id"]): row["path"] for row in catalog(connection)}
             for row in changes:
                 if not row["changes"]:

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {computed, ref, useId} from 'vue';
+import {computed, nextTick, ref, useId} from 'vue';
 import {ArrowDown, ArrowUp, SlidersHorizontal} from '@lucide/vue';
 import DarkSelect from './DarkSelect.vue';
+import DialogHeading from './DialogHeading.vue';
 import {t} from './i18n';
+import {vControlTooltip} from './controlTooltip';
 
 type Choice = {id:string; label:string};
 type Option = {value:string; label:string};
@@ -14,8 +16,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{sort:[field:string, desc:boolean]; apply:[filters:Filters]}>();
 const dialog = ref<HTMLDialogElement|null>(null);
+const filterButton = ref<HTMLButtonElement|null>(null);
 const dialogTitle = useId();
-const draft = ref<Filters>({year:'',genre:'',flags:[]});
+const emptyFilters = (): Filters => ({year:'',genre:'',flags:[]});
+const draft = ref<Filters>(emptyFilters());
 const count = computed(() => props.filters.flags.length + Number(!!props.filters.year) + Number(!!props.filters.genre));
 const sortOptions = computed(() => [
   {value:'premiered',label:t('По дате выхода')},
@@ -37,6 +41,11 @@ function applyFilters() {
   emit('apply',draft.value);
   dialog.value?.close();
 }
+async function resetAppliedFilters() {
+  emit('apply',emptyFilters());
+  await nextTick();
+  filterButton.value?.focus({preventScroll:true});
+}
 </script>
 
 <template>
@@ -46,22 +55,23 @@ function applyFilters() {
         @update:model-value="field=>emit('sort',field,field===sort?desc:field!=='name')"/>
       <button type="button" class="dashboard-action wall-sort-direction"
         :aria-label="t(desc?'Сортировка по убыванию':'Сортировка по возрастанию')"
-        :title="t(desc?'Сортировка по убыванию':'Сортировка по возрастанию')"
+        v-control-tooltip="t(desc?'Сортировка по убыванию':'Сортировка по возрастанию')"
         @click="emit('sort',sort||'name',!desc)">
         <component :is="desc?ArrowDown:ArrowUp" :size="17" aria-hidden="true"/>
       </button>
     </div>
     <slot/>
-    <button class="dashboard-action wall-filter-button" type="button" aria-haspopup="dialog" @click="openFilters">
-      <SlidersHorizontal :size="17" aria-hidden="true"/> {{t('Фильтры')}}<span v-if="count" class="wall-filter-count">{{count}}</span>
-    </button>
+    <div class="wall-filter-actions">
+      <button v-if="count" class="dashboard-action wall-filter-reset" type="button"
+        :aria-label="t('Сбросить фильтры')" @click="resetAppliedFilters">{{t('Сбросить')}}</button>
+      <button ref="filterButton" class="dashboard-action wall-filter-button" type="button" aria-haspopup="dialog" @click="openFilters">
+        <SlidersHorizontal :size="17" aria-hidden="true"/> {{t('Фильтры')}}<span v-if="count" class="wall-filter-count">{{count}}</span>
+      </button>
+    </div>
   </div>
 
   <dialog ref="dialog" class="release-dialog wall-filter-dialog" :aria-labelledby="dialogTitle">
-    <div class="release-dialog-heading">
-      <h2 :id="dialogTitle">{{t('Фильтры')}}</h2>
-      <button type="button" class="release-close" :aria-label="t('Закрыть')" @click="dialog?.close()">×</button>
-    </div>
+    <DialogHeading :title-id="dialogTitle" :title="t('Фильтры')" @close="dialog?.close()"/>
     <div class="wall-filter-fields">
       <div class="wall-filter-select">
         <span>{{t('Год')}}</span>
@@ -83,7 +93,7 @@ function applyFilters() {
       </fieldset>
     </template>
     <div class="release-actions">
-      <button class="release-secondary" type="button" @click="draft={year:'',genre:'',flags:[]}">{{t('Сбросить')}}</button>
+      <button class="release-secondary" type="button" @click="draft=emptyFilters()">{{t('Сбросить')}}</button>
       <button class="primary" type="button" @click="applyFilters">{{t('Применить фильтры')}}</button>
     </div>
   </dialog>
@@ -96,7 +106,7 @@ function applyFilters() {
 .wall-catalog-sort .dark-select {min-width:0}
 .wall-catalog-sort :deep(.dark-select-trigger) {min-height:40px;cursor:pointer}
 .wall-sort-direction {width:40px;padding:0;flex:none}
-.wall-filter-button {margin-inline-start:auto}
+.wall-filter-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:100%;margin-inline-start:auto}
 .wall-filter-count {min-width:1.55em;padding-inline:.2em;border-radius:.3em;background:var(--table-row-highlight);font-weight:700}
 .wall-filter-dialog {width:min(580px,calc(100% - 24px))}
 .wall-filter-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}

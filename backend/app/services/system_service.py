@@ -2,6 +2,7 @@ import logging
 
 from app.services.analytics_helpers import rating_group_index
 from app.services.hdr_analytics import hdr_bucket
+from app.services.replacements import replacement_candidates
 from app.repositories.kodi_repository import KodiRepository
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
@@ -126,9 +127,11 @@ class SystemService:
             logger.exception("Could not load live Kodi library counts")
             live_error = "kodi_unavailable"
         with sqlite_engine.connect() as c:
-            rows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,resolution,video_codec,hdr,hdr_detail,rating,play_count,date_added,set_id FROM movies")).mappings()]
+            rows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,resolution,video_codec,hdr,hdr_detail,rating,play_count,date_added,set_id,file_path FROM movies")).mappings()]
             state = c.execute(text("SELECT source_db,synced_at FROM sync_state WHERE id=1")).mappings().first()
-            show_ratings = [dict(r) for r in c.execute(text("SELECT id,genres,rating FROM shows")).mappings()]
+            shows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,rating,resolution FROM shows")).mappings()]
+            episodes = c.execute(text("SELECT show_id,file_path,resolution FROM episodes_local")).mappings()
+            candidates = replacement_candidates(rows, shows, episodes)
             movies_with_dubbings = c.execute(text("SELECT COUNT(DISTINCT media_id) FROM movie_dubbings_visible")).scalar_one()
         resolutions=Counter(); codecs=Counter(); hdr=Counter(); decades=Counter(); genres=Counter(); ratings=Counter()
         watched=0; unrated=0; release_years=Counter()
@@ -159,7 +162,7 @@ class SystemService:
             {'key':'series','label':'Сериалы','count':0,'rated':0,'buckets':[0]*10},
             {'key':'animation','label':'Мультфильмы / аниме','count':0,'rated':0,'buckets':[0]*10},
         ]
-        for source, items in (('movies', rows), ('series', show_ratings)):
+        for source, items in (('movies', rows), ('series', shows)):
             for item in items:
                 # Series are always counted as series, including anime; only animated movies
                 # are split out into the animation category. This matches catalog counts.
@@ -172,24 +175,6 @@ class SystemService:
                         group['rated'] += 1
                 except (ValueError,TypeError):
                     pass
-        candidates=[]
-        for row in rows:
-            reasons=[]
-            resolution=(row.get('resolution') or '').lower()
-            codec=(row.get('video_codec') or '').lower()
-            if resolution and resolution not in ('4k','1080p'):
-                reasons.append('Разрешение ниже 1080p')
-            elif not resolution:
-                reasons.append('Нет данных о разрешении')
-            if any(x in codec for x in ('mpeg2','mpeg-2','mpeg4','mpeg-4','vc1','vc-1','xvid','divx')):
-                reasons.append('Устаревший видеокодек')
-            elif not codec:
-                reasons.append('Не указан видеокодек')
-            if reasons:
-                candidates.append({'id':row['id'],'title':row.get('title'),'poster':row.get('poster'),
-                    'year':row.get('year'),'resolution':row.get('resolution'),'video_codec':row.get('video_codec'),
-                    'reasons':reasons,'priority':len(reasons)})
-        candidates.sort(key=lambda x:(-x['priority'],str(x['title'] or '').casefold()))
         def points(counter, limit=None):
             values=counter.most_common(limit) if limit else sorted(counter.items())
             return [{'name':k,'value':v} for k,v in values]

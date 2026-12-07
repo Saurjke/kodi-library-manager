@@ -59,6 +59,46 @@ def run_scan(folder_id, kind="all", force=False):
     return wait_job(started["id"], "ready")
 
 
+def test_auto_apply_saves_good_tracks_and_keeps_problem_files_in_report(library, monkeypatch):
+    engine, _, folder_id = library
+
+    def probe_file(media, stop):
+        if media.path.name == "two.mkv":
+            raise ProbeError("unreadable")
+        return [track("Detected studio")]
+
+    monkeypatch.setattr(audio_scan, "probe", probe_file)
+    started = audio_scan.start([folder_id], "all", auto_apply=True)
+    result = wait_job(started["id"], "applied")
+    assert result["summary"]["movies"] == 1
+    assert result["summary"]["seasons"] == 1
+    assert result["pending"] == 0
+    assert audio_scan.report(started["id"], 1, warnings=True)["total"] == 1
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM audio_import_names")).scalar_one() == 2
+
+
+def test_auto_apply_skips_file_changed_after_probe_and_preserves_prior_dubs(library, monkeypatch):
+    engine, folder, folder_id = library
+    with engine.begin() as connection:
+        connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key)
+            VALUES ('series',20,1,'Prior studio','prior studio')"""))
+
+    original_save = audio_scan.save
+
+    def save_after_file_change(*args, **kwargs):
+        (folder / "one.mkv").write_text("Changed after scanning")
+        original_save(*args, **kwargs)
+
+    monkeypatch.setattr(audio_scan, "probe", lambda media, stop: [track(f"Studio {media.path.stem}")])
+    monkeypatch.setattr(audio_scan, "save", save_after_file_change)
+    started = audio_scan.start([folder_id], "series", auto_apply=True)
+    wait_job(started["id"], "applied")
+    issues = audio_scan.report(started["id"], 1, warnings=True)["items"]
+    assert [(item["code"], item["episode"]) for item in issues] == [("changed", 1)]
+    with engine.connect() as connection:
+        assert set(connection.execute(text("SELECT name FROM audio_import_names")).scalars()) == {"Prior studio", "Studio two"}
+
 def test_series_dubbing_badge_counts_unique_names_across_seasons(library):
     engine, _, _ = library
     with engine.begin() as connection:
@@ -316,7 +356,7 @@ def test_duplicate_start_and_stop_do_not_apply_partial_results(library, monkeypa
         raise ProbeError("stopped")
 
     monkeypatch.setattr(audio_scan, "probe", blocking_probe)
-    scan = audio_scan.start([source_id], "series")
+    scan = audio_scan.start([source_id], "series", auto_apply=True)
     assert entered.wait(3)
     assert audio_scan.start([source_id], "series")["id"] == scan["id"]
     audio_scan.stop(scan["id"])
