@@ -16,6 +16,7 @@ Thumbs.db
 *.log
 
 # Local settings and tools
+/.impeccable/
 .env.*
 !.env.example
 .deploy-check/

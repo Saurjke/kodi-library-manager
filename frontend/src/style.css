@@ -267,10 +267,6 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .genre-text-overflow .genre-count-more{font:inherit!important;font-size:13px!important;font-weight:400!important;letter-spacing:0!important;min-width:0!important;height:auto!important;line-height:inherit!important;display:inline!important;padding:0!important;margin-left:3px!important;border:0!important;border-bottom:1px solid var(--palette-ink-103)!important;border-radius:0!important;background:transparent!important;color:inherit!important;text-decoration:none;box-shadow:none!important;white-space:nowrap}
 .genre-text-overflow .genre-count-more:hover,.genre-text-overflow .genre-count-more:focus-visible{color:var(--palette-ink-113)!important;background:transparent!important;box-shadow:none!important}
 .catalog-filter-groups .reset-text{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:auto!important;min-width:76px!important;font-size:12px!important;font-weight:550!important;letter-spacing:0!important}
-.dubbing-count-wrapper{display:inline-flex;align-items:center}
-.dubbing-count-trigger{cursor:pointer}
-.dubbing-count-popover{position:fixed;z-index:var(--layer-tooltip);pointer-events:none;width:max-content;max-width:min(330px,calc(100vw - 24px));background:var(--palette-surface-100);border:1px solid var(--palette-line-80);border-radius:10px;padding:12px 14px;box-shadow:var(--shadow-lg);color:var(--palette-ink-110);font-size:13px;line-height:1.65}
-.dubbing-count-popover strong{display:block;color:var(--palette-white);margin-bottom:5px}
 @media(prefers-reduced-motion:reduce){.editor-reveal-enter-active,.editor-reveal-leave-active{transition:none}.editor-save-feedback{animation:none}}
 
 .dubbing-editor-row .episode-editor{animation:editor-open .25s ease both}@keyframes editor-open{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
@@ -1896,13 +1892,12 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 /* Keyboard users still get a tooltip next to the focused control. */
 /* Popover colors are applied to all teleported tooltips, not only genre cells. */
 :root[data-theme="light"] :is(.klm-floating-popover,.klm-title-tooltip,
- .klm-wall-title-tip,.dubbing-count-popover,.dubbing-count-popover strong,
+ .klm-wall-title-tip,
  .release-heatmap-floating-tooltip,.klm-genre-cursor-tip,.klm-path-cursor-tip,
  .season-count-tooltip,.genre-column-tooltip,.klm-audio-popover-fixed){
  background:var(--palette-white);color:var(--ink-light);border-color:var(--palette-line-257);
  box-shadow:var(--shadow-lg);
 }
-:root[data-theme="light"] .dubbing-count-popover strong{color:var(--palette-ink-372)!important}
 :root[data-theme="light"] .klm-audio-popover-fixed>div{border-color:var(--palette-line-244)}
 /* These are disclosure LINKS, not filled pill buttons (all three dashboard panels). */
 :root[data-theme="light"] .dashboard .audio-overflow-trigger,
