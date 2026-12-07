@@ -9,7 +9,7 @@ from app.services import english_titles
 def library(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'titles.sqlite'}")
     monkeypatch.setattr(sqlite, "sqlite_engine", engine)
-    monkeypatch.setattr(english_titles, "_next_lookup", 0)
+    monkeypatch.setattr(english_titles, "_refresh_status", {"state": "idle", "checked": 0, "total": 0})
     monkeypatch.setattr(english_titles.settings, "klm_wikidata_enabled", True)
     with engine.begin() as db:
         for table in ("movies", "shows"):
@@ -24,64 +24,99 @@ def library(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def test_manual_priorities_and_reset(library, monkeypatch):
+def test_caches_both_localized_titles_and_keeps_confirmed_kodi_title(library, monkeypatch):
     calls = []
 
-    def fetch(kind, imdb, tmdb):
-        calls.append((kind, imdb, tmdb))
-        return "Wikidata label", True
+    def fetch(batch):
+        calls.append(batch)
+        return [
+            ("Wikidata film", "Русское название", True),
+            ("Wikidata series", "Русский сериал", False),
+        ]
 
-    monkeypatch.setattr(english_titles, "_fetch", fetch)
-    assert english_titles.read("movie", 1)["lookup_available"]
-    assert english_titles.lookup("movie", 1)["title"] == "Original English"
-    assert english_titles.read("movie", 1)["source"] == "kodi"
-    english_titles.set_manual("movie", 1, "  Corrected   English  ")
-    assert english_titles.lookup("movie", 1)["title"] == "Corrected English"
-    english_titles.set_manual("movie", 1, None)
-    assert english_titles.lookup("movie", 1)["title"] == "Original English"
-    assert calls == [("movie", "tt1234", "42")]
+    monkeypatch.setattr(english_titles, "_fetch_batch", fetch)
+    assert english_titles.read("movie", 1)["title"] is None
+    assert not calls
+    pending = english_titles.begin_refresh()
+    assert len(pending) == 2
+    assert not english_titles.begin_refresh()
+    english_titles.refresh(pending)
+    assert english_titles.refresh_status() == {"state": "completed", "checked": 2, "total": 2}
+    result = english_titles.read("movie", 1)
+    assert result["title"] == "Original English"
+    assert result["russian_title"] == "Русское название"
+    assert result["source"] == "kodi"
+    assert english_titles.read("series", 1)["title"] == "Wikidata series"
+    assert english_titles.begin_refresh() == []
+    assert english_titles.refresh_status() == {"state": "completed", "checked": 0, "total": 0}
+    assert calls == [[("movie:tt1234:42", "movie", "tt1234", "42"), ("series::42", "series", "", "42")]]
 
 
 def test_namespace_and_negative_cache(library, monkeypatch):
     calls = []
-    monkeypatch.setattr(english_titles, "_fetch", lambda *args: calls.append(args) or (None, False))
-    english_titles.set_manual("movie", 1, "Manual film title")
-    assert english_titles.lookup("series", 1)["title"] is None
-    assert not english_titles.read("series", 1)["lookup_available"]
-    assert english_titles.lookup("series", 1)["title"] is None
-    assert english_titles.read("movie", 1)["source"] == "manual"
-    assert calls == [("series", "", "42")]
+    monkeypatch.setattr(english_titles, "_fetch_batch", lambda batch: calls.append(batch) or [(None, None, False)])
+    with library.begin() as db:
+        db.execute(text("UPDATE movies SET imdb_id=NULL WHERE id=1"))
+        db.execute(text("INSERT INTO wikidata_title_cache VALUES ('movie::42','Film',0,NULL,'')"))
+    pending = english_titles.begin_refresh()
+    assert len(pending) == 1
+    english_titles.refresh(pending)
+    assert english_titles.read("series", 1)["title"] is None
+    assert english_titles.begin_refresh() == []
+    assert english_titles.refresh_status()["state"] == "completed"
+    assert english_titles.read("movie", 1)["title"] == "Film"
+    assert calls == [[("series::42", "series", "", "42")]]
 
 
-def test_manual_title_survives_snapshot_replacement(library):
-    english_titles.set_manual("movie", 1, "Manual film title")
+def test_upgrades_old_cache_and_checks_russian_only_once(library, monkeypatch):
     with library.begin() as db:
-        db.execute(text("DELETE FROM movies"))
-        db.execute(text("INSERT INTO movies VALUES (1,'Updated','Original',2024,'tt1234','42')"))
-    assert english_titles.read("movie", 1)["title"] == "Manual film title"
-    with library.begin() as db:
-        db.execute(text("UPDATE movies SET imdb_id='tt9999',tmdb_id='88' WHERE id=1"))
-    assert english_titles.read("movie", 1)["title"] is None
+        db.exec_driver_sql("ALTER TABLE wikidata_title_cache DROP COLUMN russian_title")
+        db.execute(text("INSERT INTO wikidata_title_cache VALUES ('movie:tt1234:42','English name',0,NULL)"))
+        db.execute(text("UPDATE movies SET title='English name' WHERE id=1"))
+        english_titles.setup(db)
+    assert english_titles.read("movie", 1)["title"] == "English name"
+    assert english_titles.read("movie", 1)["primary_is_english"]
+    monkeypatch.setattr(english_titles, "_fetch_batch", lambda batch: [(None, None, False) for _ in batch])
+    pending = english_titles.begin_refresh()
+    assert len(pending) == 2
+    english_titles.refresh(pending)
+    result = english_titles.read("movie", 1)
+    assert result["title"] == "English name"
+    assert result["russian_title"] is None
+    assert not english_titles._pending()
 
 
 def test_lookup_failure_can_retry_and_disabled_mode_is_local(library, monkeypatch):
     def offline(*_):
         raise TimeoutError
 
-    monkeypatch.setattr(english_titles, "_fetch", offline)
-    assert english_titles.lookup("series", 1)["title"] is None
-    assert english_titles.read("series", 1)["lookup_available"]
+    monkeypatch.setattr(english_titles, "_fetch_batch", offline)
+    pending = english_titles.begin_refresh()
+    assert len(pending) == 2
+    english_titles.refresh(pending)
+    assert english_titles.refresh_status() == {"state": "error", "checked": 0, "total": 2}
+    assert english_titles.read("series", 1)["title"] is None
+    assert len(english_titles._pending()) == 2
     monkeypatch.setattr(english_titles.settings, "klm_wikidata_enabled", False)
-    assert not english_titles.read("series", 1)["lookup_available"]
-    assert english_titles.set_manual("series", 1, "My English title")["source"] == "manual"
+    assert not english_titles.begin_refresh()
+    assert english_titles.refresh_status()["state"] == "completed"
 
 
 def test_ambiguous_matches_and_english_title_priority():
-    def row(item, **fields):
-        return {"item": {"value": item}, **{key: {"value": value} for key, value in fields.items()}}
+    def row(item, title=None, label=None, language="en", original_language=None):
+        result = {"item": {"value": item}}
+        if title:
+            result["title"] = {"value": title, "xml:lang": language}
+        if label:
+            result["label"] = {"value": label, "xml:lang": language}
+        if original_language:
+            result["lang"] = {"value": original_language}
+        return result
 
-    good = row("Q1", title="English title", label="Other label", lang="http://www.wikidata.org/entity/Q1860")
-    assert english_titles._match([good]) == ("English title", True)
-    assert english_titles._match([good, row("Q2")]) == (None, False)
-    assert english_titles._match([row("Q1", title="A"), row("Q1", title="B")]) == (None, False)
-    assert english_titles._match([good, row("Q1", lang="http://www.wikidata.org/entity/Q150")]) == ("English title", False)
+    good = row("Q1", title="English title", label="Other label", original_language=english_titles.ENGLISH)
+    russian = row("Q1", label="Русское название", language="ru")
+    assert english_titles._match([good, russian]) == ("English title", "Русское название", True)
+    assert english_titles._match([good, row("Q2")]) == (None, None, False)
+    assert english_titles._match([row("Q1", title="A"), row("Q1", title="B")]) == (None, None, False)
+    multilingual = row("Q1", original_language="http://www.wikidata.org/entity/Q150")
+    assert english_titles._match([good, multilingual]) == ("English title", None, False)

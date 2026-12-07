@@ -46,11 +46,11 @@ KLM includes its standard badge styles. If you already have FR-Badges, place tho
 
 To roll back, stop the new deployment and start the old one from the backup directory. Changes made after the upgrade stay in the new directory's data.
 
-## English titles
+## Russian and English titles
 
-When a media detail page opens, KLM can look up a missing English title in [Wikidata](https://www.wikidata.org/) using TMDB or IMDb IDs from Kodi. The request runs in the background and sends only identifiers. Results are stored in the local database. KLM uses Kodi's original title when Wikidata confirms it is English.
+Use **Refresh data** on the dashboard to look up missing titles in [Wikidata](https://www.wikidata.org/) using TMDB or IMDb IDs from Kodi. Once the refresh finishes, media detail pages display the available Russian or English subtitle immediately.
 
-Use the pencil below the main title to enter a title manually or restore the automatic choice. Manual edits survive synchronization. Set `KLM_WIKIDATA_ENABLED=false` in `.env` to disable external lookups while keeping saved titles. A TMDB token is unnecessary.
+The background request sends only identifiers, and results are stored locally. Set `KLM_WIKIDATA_ENABLED=false` in `.env` to disable external lookups while keeping saved titles. A TMDB token is unnecessary.
 
 ## Scan audio tracks
 

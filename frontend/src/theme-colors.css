@@ -6,6 +6,9 @@
   --media-tab-selected-hover-light: #2464b9;
   --action-disabled-dark: #29323e;
   --action-disabled-light: #eef0f2;
+  --action-disabled-fill: var(--action-disabled-dark);
+  --action-disabled-border: #3e4a59;
+  --action-disabled-ink: #a4afbd;
   --chart-axis-label: #90a7bf;
   --chart-grid: #314459;
   --chart-guide: #b3d1ed;
@@ -351,14 +354,6 @@
   --palette-ink-290: #315b88;
   --palette-ink-291: #284a74;
   --palette-ink-292: #184b89;
-  --palette-ink-293: #0868d6;
-  --palette-ink-294: #b94c00;
-  --palette-ink-295: #6432d2;
-  --palette-ink-296: #4659ce;
-  --palette-ink-297: #007d76;
-  --palette-ink-298: #a36a00;
-  --palette-ink-299: #c12c78;
-  --palette-ink-300: #117b4b;
   --palette-ink-301: #7650ae;
   --palette-ink-302: #1e6cbd;
   --palette-ink-303: #077b72;
@@ -1038,6 +1033,21 @@
 }
 
 :root[data-theme="light"] {
+  --rating-light-poor: #648a9e;
+  --rating-light-low: #e90018;
+  --rating-light-average: #9c27b0;
+  --rating-light-good: #2196f3;
+  --rating-light-excellent: #4caf50;
+  --rating-light-outstanding: #e4a700;
+  --rating-light-perfect: #e46b00;
+  --nav-light-home: #3f99ff;
+  --nav-light-movies: #d61600;
+  --nav-light-series: #7d42ff;
+  --nav-light-collections: #6278ff;
+  --nav-light-watching: #00b1a1;
+  --nav-light-new: #e0a029;
+  --nav-light-anime: #e91e63;
+  --nav-light-cartoons: #1188ff;
   --chart-axis-label: var(--ink-light);
   --chart-value-label: var(--ink-light);
   --chart-grid: #9cacc0;

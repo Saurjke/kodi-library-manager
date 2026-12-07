@@ -61,4 +61,19 @@ async function toggle(){if(open.value){open.value=false;return}const r=root.valu
 onMounted(()=>{document.addEventListener('pointerdown',outside);window.addEventListener('scroll',dismissScroll,true);window.addEventListener('resize',dismissScroll)});
 onBeforeUnmount(()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',dismissScroll,true);window.removeEventListener('resize',dismissScroll)});
 </script>
-<template><div ref="root" class="dark-select"><button ref="trigger" type="button" class="dark-select-trigger" :aria-label="label" aria-haspopup="listbox" :aria-expanded="open" @click="toggle" @keydown.down.prevent="toggle">{{current}}<ChevronDown class="klm-icon" :size="17" aria-hidden="true" /></button><Teleport to="body" :disabled="local"><div v-if="open" ref="menu" class="dark-select-options dark-select-portal" :style="menuStyle" role="listbox" :aria-label="label" @keydown="menuKeys"><button v-for="option in options" :key="option.value" type="button" role="option" tabindex="-1" :aria-selected="modelValue===option.value" :class="{selected:modelValue===option.value}" @click="choose(option.value)">{{option.label}}</button></div></Teleport></div></template>
+<template>
+ <div ref="root" class="dark-select">
+  <button ref="trigger" type="button" class="dark-select-trigger" :aria-label="label" aria-haspopup="listbox"
+   :aria-expanded="open" @click="toggle" @keydown.down.prevent="toggle">
+   {{current}}<ChevronDown class="klm-icon dark-select-chevron" :size="17" aria-hidden="true"/>
+  </button>
+  <Teleport to="body" :disabled="local">
+   <div v-if="open" ref="menu" class="dark-select-options dark-select-portal" :style="menuStyle"
+    role="listbox" :aria-label="label" @keydown="menuKeys">
+    <button v-for="option in options" :key="option.value" type="button" role="option" tabindex="-1"
+     :aria-selected="modelValue===option.value" :class="{selected:modelValue===option.value}"
+     @click="choose(option.value)">{{option.label}}</button>
+   </div>
+  </Teleport>
+ </div>
+</template>

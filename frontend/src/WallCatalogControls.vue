@@ -21,7 +21,7 @@ const sortOptions = computed(() => [
   {value:'premiered',label:t('По дате выхода')},
   {value:'name',label:t('По названию')},
   {value:'rating',label:t('По рейтингу')},
-  {value:'dubbings',label:t('По количеству озвучек')},
+  {value:'dubbings',label:t('По озвучкам')},
   ...(props.sort==='resolution'?[{value:'resolution',label:t('По разрешению')}]:[]),
 ]);
 
@@ -94,7 +94,7 @@ function applyFilters() {
 .wall-catalog-tools {flex-wrap:wrap;margin-block:0 15px}
 .wall-catalog-sort {flex:0 1 auto}
 .wall-catalog-sort .dark-select {min-width:0}
-.wall-catalog-sort :deep(.dark-select-trigger) {min-height:40px}
+.wall-catalog-sort :deep(.dark-select-trigger) {min-height:40px;cursor:pointer}
 .wall-sort-direction {width:40px;padding:0;flex:none}
 .wall-filter-button {margin-inline-start:auto}
 .wall-filter-count {min-width:1.55em;padding-inline:.2em;border-radius:.3em;background:var(--table-row-highlight);font-weight:700}

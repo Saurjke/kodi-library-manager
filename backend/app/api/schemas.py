@@ -21,8 +21,15 @@ class MediaSummary(StoredRecord):
 
 class EnglishTitle(BaseModel):
     title: str | None
-    source: Literal["manual", "kodi", "wikidata"] | None
-    lookup_available: bool
+    russian_title: str | None
+    primary_is_english: bool
+    source: Literal["kodi", "wikidata"] | None
+
+
+class TitleRefresh(BaseModel):
+    state: Literal["idle", "running", "completed", "error"]
+    checked: int
+    total: int
 
 
 class MovieDetail(MediaSummary):
@@ -45,6 +52,8 @@ class Episode(StoredRecord):
     title: str | None
     file_path: str | None
     thumb: str | None
+    premiered: str | None = None
+    runtime_seconds: int | None = None
 
 
 class ShowDetail(MediaSummary):
@@ -67,6 +76,8 @@ class Collection(StoredRecord):
 
 class CollectionDetail(Collection):
     movies: list[MediaSummary]
+    previous_id: int | None = None
+    next_id: int | None = None
 
 
 class Items[T](BaseModel):

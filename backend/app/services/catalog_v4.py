@@ -16,6 +16,13 @@ def year(v):
 def res(h):
     return '4K' if (h or 0)>=2160 else '1080p' if (h or 0)>=1080 else '720p' if (h or 0)>=720 else 'Другое'
 
+def episode_runtime_seconds(value):
+    try:
+        seconds = int(str(value or '').strip())
+    except ValueError:
+        return None
+    return seconds if 0 < seconds < 1 << 63 else None
+
 def season_resolution_summary(rows):
     """Return unique season qualities in Kodi order, without counters.
 
@@ -77,6 +84,7 @@ def setup():
         if 'resume_seconds' not in cols:c.execute(text('ALTER TABLE episodes_local ADD COLUMN resume_seconds REAL DEFAULT 0'))
         if 'date_added' not in cols:c.execute(text('ALTER TABLE episodes_local ADD COLUMN date_added TEXT'))
         if 'last_played' not in cols:c.execute(text('ALTER TABLE episodes_local ADD COLUMN last_played TEXT'))
+        if 'runtime_seconds' not in cols:c.execute(text('ALTER TABLE episodes_local ADD COLUMN runtime_seconds INTEGER'))
         movie_cols={x[1] for x in c.execute(text('PRAGMA table_info(movies)'))}
         if 'last_played' not in movie_cols:c.execute(text('ALTER TABLE movies ADD COLUMN last_played TEXT'))
 
@@ -102,7 +110,7 @@ def read_extended_catalog():
        FROM tvshow t""")
     seasons=query_all("""SELECT s.idSeason id,s.idShow show_id,s.season number,s.name,s.plot,
        (SELECT a.url FROM art a WHERE a.media_type='season' AND a.media_id=s.idSeason AND a.type='poster' LIMIT 1) poster FROM seasons s""")
-    episodes=query_all("""SELECT e.idEpisode id,e.idShow show_id,e.idSeason season_id,e.c12 season_number,e.c13 number,e.c00 title,e.c01 plot,e.c05 premiered,e.idFile,f.dateAdded date_added, f.lastPlayed last_played,
+    episodes=query_all("""SELECT e.idEpisode id,e.idShow show_id,e.idSeason season_id,e.c12 season_number,e.c13 number,e.c00 title,e.c01 plot,e.c05 premiered,e.c09 kodi_runtime,e.idFile,f.dateAdded date_added, f.lastPlayed last_played,
        (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=e.idFile AND b.type=1 AND b.timeInSeconds>0) resume_seconds,
        (SELECT r.rating FROM rating r WHERE r.media_type='episode' AND r.media_id=e.idEpisode ORDER BY r.rating DESC LIMIT 1) rating,
        (SELECT a.url FROM art a WHERE a.media_type='episode' AND a.media_id=e.idEpisode AND a.type='thumb' LIMIT 1) thumb,
@@ -155,7 +163,13 @@ def write_extended_catalog(connection, snapshot):
         connection.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr,original_title=:original,premiered=:premiered WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'original':s.get('original_title'),'premiered':s.get('premiered'),'id':s['id']})
     for s in seasons:connection.execute(text('INSERT INTO seasons_local VALUES (:id,:show_id,:number,:name,:plot,:poster)'),s)
     for e in episodes:
-        connection.execute(text('INSERT INTO episodes_local(id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,audio_count,resume_seconds,date_added) VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,:resolution,:audio_count,:resume_seconds,:date_added)'),{**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),'audio_count':counts[('episode',e['id'])]})
+        connection.execute(text("""INSERT INTO episodes_local
+            (id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,
+             audio_count,resume_seconds,date_added,runtime_seconds)
+            VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,
+                    :resolution,:audio_count,:resume_seconds,:date_added,:runtime_seconds)"""),
+            {**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),
+             'audio_count':counts[('episode',e['id'])],'runtime_seconds':episode_runtime_seconds(e.get('kodi_runtime'))})
         connection.execute(text('UPDATE episodes_local SET last_played=:played WHERE id=:id'),{'played':e.get('last_played'),'id':e['id']})
     # v1.0: Purge orphaned user metadata after a successful Kodi refresh.
     # Kodi remains authoritative for media existence; preserve manual metadata
@@ -278,9 +292,13 @@ def top_dubbings():
             )
         }
 
+COLLECTION_SEARCH = "WHERE instr(klm_casefold(COALESCE(c.title,'')), klm_casefold(:q)) > 0"
+COLLECTION_ORDER = "c.title COLLATE NOCASE, c.id"
+
+
 def list_collections(q='', page=1, per_page=50):
     args={'q':q,'limit':per_page,'offset':(page-1)*per_page}
-    where="WHERE instr(klm_casefold(COALESCE(c.title,'')), klm_casefold(:q)) > 0" if q else ''
+    where=COLLECTION_SEARCH if q else ''
     with sqlite_engine.connect() as conn:
         total=conn.execute(text(f'SELECT COUNT(*) FROM (SELECT c.id FROM collections_local c JOIN movies m ON m.set_id=c.id {where} GROUP BY c.id HAVING COUNT(m.id)>=2) x'),args).scalar_one()
         rows=[dict(r) for r in conn.execute(text(f"""SELECT c.*,ce.expected_count,COUNT(m.id) movie_count,
@@ -290,12 +308,13 @@ def list_collections(q='', page=1, per_page=50):
             SUM(CASE WHEN m.resolution='1080p' THEN 1 ELSE 0 END) count_1080p,
             SUM(CASE WHEN m.resolution IS NULL OR m.resolution NOT IN ('4K','1080p') THEN 1 ELSE 0 END) low_quality_count
             FROM collections_local c LEFT JOIN collection_expectations ce ON ce.collection_id=c.id LEFT JOIN movies m ON m.set_id=c.id {where}
-            GROUP BY c.id HAVING COUNT(m.id)>=2 ORDER BY c.title COLLATE NOCASE LIMIT :limit OFFSET :offset"""),args).mappings()]
+            GROUP BY c.id HAVING COUNT(m.id)>=2 ORDER BY {COLLECTION_ORDER} LIMIT :limit OFFSET :offset"""),args).mappings()]
     for r in rows:r['poster']=r['poster'] or r.pop('fallback_poster')
 
     return {'items':rows,'total':total,'page':page,'per_page':per_page,'pages':(total+per_page-1)//per_page}
 
-def collection_detail(id):
+def collection_detail(id, q=''):
+    where=COLLECTION_SEARCH if q else ''
     with sqlite_engine.connect() as conn:
         c=conn.execute(text('SELECT * FROM collections_local WHERE id=:id'),{'id':id}).mappings().first()
         if not c:return None
@@ -303,7 +322,18 @@ def collection_detail(id):
             (SELECT COUNT(*) FROM movie_dubbings_visible d WHERE d.media_id=m.id) AS dubbing_count
             FROM movies m WHERE m.set_id=:id ORDER BY m.year,m.title COLLATE NOCASE"""),{'id':id}).mappings()]
         expected=conn.execute(text('SELECT expected_count FROM collection_expectations WHERE collection_id=:id'),{'id':id}).scalar()
-    return {**dict(c),'movies':movies,'movie_count':len(movies),'expected_count':expected}
+        neighbors=conn.execute(text(f"""
+            SELECT previous_id, next_id FROM (
+                SELECT c.id, LAG(c.id) OVER collection_order AS previous_id,
+                    LEAD(c.id) OVER collection_order AS next_id
+                FROM collections_local c JOIN movies m ON m.set_id=c.id {where}
+                GROUP BY c.id HAVING COUNT(m.id)>=2
+                WINDOW collection_order AS (ORDER BY {COLLECTION_ORDER})
+            ) WHERE id=:id
+        """), {'id':id,'q':q}).mappings().first()
+    return {**dict(c),'movies':movies,'movie_count':len(movies),'expected_count':expected,
+            'previous_id':neighbors['previous_id'] if neighbors else None,
+            'next_id':neighbors['next_id'] if neighbors else None}
 
 
 def set_collection_expected_count(id:int, expected_count:int|None):

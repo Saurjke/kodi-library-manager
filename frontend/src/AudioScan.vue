@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Files, FileUp, Folder, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
+import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Files, FileUp, Folder, Info, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
 import {dubbingLabel, locale, t} from './i18n';
 
 type FolderItem = {id:string; title:string; path:string; available:boolean; movies:number; episodes:number; content_kind:'movies'|'series'|'mixed'|null; last_scan_at:string|null; origin:'kodi'|'manual'|'mounted'|'xml'};
@@ -523,6 +523,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      </a>
     </div>
    </div>
+   <div class="scan-guide" role="note" aria-labelledby="scan-folders-guide">
+    <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
+    <div class="scan-guide-body">
+     <strong id="scan-folders-guide">{{t('Как работает проверка озвучек')}}</strong>
+     <p>{{t('KLM читает названия озвучек из медиафайлов выбранных папок. При повторной проверке результаты для неизменившихся файлов берутся из кэша.') }}</p>
+     <p>{{t('Отметьте нужные папки и нажмите «Сканировать папки». Итоги всех запусков доступны в «Отчёте проверки». Папки можно добавить вручную или через импорт sources.xml.') }}</p>
+    </div>
+   </div>
    <template v-if="loading&&!folders.length">
     <p class="scan-loading-status" role="status">{{t('Загружаем папки…')}}</p>
     <div class="scan-folders scan-folder-skeletons" aria-hidden="true">
@@ -600,6 +608,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      <button class="primary" type="button" :disabled="scanInProgress||busy||loading||!selectedFolder.available||!folderCount(selectedFolder)" @click="start()">
       <ScanLine :size="17" aria-hidden="true"/> {{t('Сканировать папку')}}
      </button>
+    </div>
+    <div class="scan-guide scan-guide-folder" role="note" aria-labelledby="scan-folder-guide">
+     <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
+     <div class="scan-guide-body">
+      <strong id="scan-folder-guide">{{t('Что делает проверка этой папки')}}</strong>
+      <p>{{t('«Сканировать папку» читает новые и изменённые файлы. Текущую проверку можно остановить. «Перечитать папку без кэша» запускает полную проверку после завершения.') }}</p>
+      <p>{{t('В «Результатах» видны найденные озвучки и файлы для ручной проверки. «Применить изменения» сохраняет подтверждённые озвучки в каталоге для всех папок этого запуска.') }}</p>
+     </div>
     </div>
     <dl class="scan-detail-facts">
      <div v-if="selectedFolder.content_kind==='movies'||selectedFolder.content_kind==='mixed'"><dt>{{t('Фильмы')}}</dt><dd>{{selectedFolder.movies.toLocaleString(locale)}}</dd></div>
@@ -871,6 +887,28 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-folders-heading { min-height: 40px; }
 .scan-folders-heading .scan-start-control { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 40px; margin: 0; }
 .scan-heading h2, .scan-panel p { margin: 0; }
+.scan-guide {
+ --scan-guide-accent:#65b5ff;
+ display:grid;
+ grid-template-columns: clamp(2.5rem,5vw,3.25rem) minmax(0,1fr);
+ border:1px solid color-mix(in srgb,var(--scan-guide-accent) 62%,var(--surface-border));
+ border-radius:.75rem;
+ overflow:hidden;
+ background:color-mix(in srgb,var(--scan-guide-accent) 10%,transparent);
+}
+.scan-guide-folder {--scan-guide-accent:#f6c75d}
+:global([data-theme="light"] .scan-guide) {--scan-guide-accent:#217adc}
+:global([data-theme="light"] .scan-guide-folder) {--scan-guide-accent:#b5770d}
+.scan-guide-rail {
+ display:flex;
+ justify-content:center;
+ align-items:flex-start;
+ padding-block-start:1rem;
+ color:var(--scan-guide-accent);
+ background:color-mix(in srgb,var(--scan-guide-accent) 21%,transparent);
+}
+.scan-guide-body {display:grid;gap:.45rem;padding:.85rem 1rem;line-height:1.55;color:var(--status-ink)}
+.scan-guide-body strong {color:var(--status-heading)}
 .scan-actions button, .scan-heading > :is(button,a), .scan-summary { display: inline-flex; align-items: center; gap: .5rem; }
 .scan-status-link { text-decoration: none; }
 .scan-back { justify-self: start; }
@@ -887,7 +925,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .scan-detail-tabs { align-self: flex-start; margin: 0; }
 .scan-report-dialog[open] { display: flex; flex-direction: column; gap: .9rem; width: min(940px,calc(100% - 2rem)); height: min(720px,calc(100dvh - 2rem)); overflow: hidden; }
-.scan-report-dialog .release-dialog-heading { flex: 0 0 auto; margin: 0; }
+.scan-report-dialog .release-dialog-heading { flex: 0 0 auto; margin-block-end:calc(var(--dialog-padding) - .9rem); }
 .scan-report-dialog > :is(.scan-detail-tabs,.scan-pagination) { flex-shrink: 0; }
 .scan-tab-count { margin-inline-start: .45em; font-variant-numeric: tabular-nums; }
 .scan-report-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px; }
@@ -914,8 +952,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-folder-divider { inline-size: 1px; block-size: .9rem; background: var(--surface-border); }
 .scan-folder-count { color: var(--palette-ink-142); }
 .scan-folder-date { color: var(--palette-ink-235); }
-:global([data-theme="light"] .scan-folder-count) { color: var(--palette-ink-255); }
-:global([data-theme="light"] .scan-folder-date) { color: var(--palette-ink-258); }
+:global([data-theme="light"] .scan-folder-count) { color: #03a9f4; }
+:global([data-theme="light"] .scan-folder-date) { color: #00b62c; }
 .scan-folder-state { color: var(--status-ink); }
 .audio-scan input.scan-checkbox { appearance: none; flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin: 0; padding: 0; border: 1px solid var(--palette-line-70); border-radius: 4px; background: var(--palette-surface-02); }
 :global([data-theme="light"] .audio-scan input.scan-checkbox:not(:checked)) { background: var(--palette-surface-232); border-color: var(--palette-ink-257); }

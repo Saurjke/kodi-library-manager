@@ -1,7 +1,7 @@
 import logging
 from threading import Lock
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -140,6 +140,16 @@ def movie_detail(movie_id:int):
 def dashboard():
     return system.dashboard()
 
+@router.get('/metadata/titles/refresh', response_model=schemas.TitleRefresh)
+def title_refresh_status():
+    return english_titles.refresh_status()
+
+@router.post('/metadata/titles/refresh', response_model=schemas.TitleRefresh)
+def refresh_titles(background_tasks: BackgroundTasks):
+    if pending := english_titles.begin_refresh():
+        background_tasks.add_task(english_titles.refresh, pending)
+    return english_titles.refresh_status()
+
 from app.services import catalog_v4
 @router.get('/shows', response_model=schemas.MediaPage, response_model_exclude_unset=True)
 def shows(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),filters:str='',year:str='',genre:str='',sort:str='title',desc:bool=False):
@@ -156,26 +166,6 @@ def show_detail(show_id:int):
     return result
 
 
-class EnglishTitleInput(BaseModel):
-    title: str | None = Field(max_length=300)
-
-
-@router.post("/media/{kind}/{media_id}/english-title/lookup", response_model=schemas.EnglishTitle)
-def lookup_english_title(kind: english_titles.MediaType, media_id: int):
-    result = english_titles.lookup(kind, media_id)
-    if result is None:
-        raise HTTPException(404, "media_not_found")
-    return result
-
-
-@router.put("/media/{kind}/{media_id}/english-title", response_model=schemas.EnglishTitle)
-def set_english_title(kind: english_titles.MediaType, media_id: int, payload: EnglishTitleInput):
-    result = english_titles.set_manual(kind, media_id, payload.title)
-    if result is None:
-        raise HTTPException(404, "media_not_found")
-    return result
-
-
 @router.get('/audio/{media_type}/{media_id}')
 def audio_tracks(media_type:str,media_id:int):
     if media_type not in ('movie','episode'):raise HTTPException(400,'Unsupported type')
@@ -185,8 +175,8 @@ def collections(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=20
     return catalog_v4.list_collections(q,page,per_page)
 
 @router.get('/collections/{collection_id}', response_model=schemas.CollectionDetail, response_model_exclude_unset=True)
-def collection_detail(collection_id:int):
-    result=catalog_v4.collection_detail(collection_id)
+def collection_detail(collection_id:int, q:str=''):
+    result=catalog_v4.collection_detail(collection_id,q)
     if result is None:raise HTTPException(404,'Collection not found')
     return result
 

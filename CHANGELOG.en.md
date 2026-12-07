@@ -2,6 +2,68 @@
 
 All project changes, with the newest release first.
 
+## v1.13.0 — Library composition and responsive dashboard
+
+- Library composition uses a doughnut chart with a legend, count, and share for each category.
+- HDR and Dolby Vision segments use colored outlines and translucent fills to match the resolution chart.
+- Technology and infrastructure cards rearrange their details to fit. The toolbar caption uses the same color as the overview subtitle.
+- WALL sorting is labeled “By dub count.” The dropdown chevron matches the text color and rotates when opened.
+
+## v1.12.9 — Collection navigation, sorting, and series runtimes
+
+- Browse previous and next collections in list order, including search results.
+- Each catalog section remembers its own sort field and direction.
+- Series headers show the combined episode runtime. Movie headers separate the runtime from the container format.
+- Audio scan guides are brighter in both themes. File counts and scan dates have new colors in the light theme.
+- Disabled buttons use a shared neutral palette in both themes.
+- Release history uses the Change badge for updates to existing behavior.
+
+## v1.12.8 — Audio scan guidance
+
+- Suggested audio track name comparisons appear in an icon tooltip.
+- The audio scan and folder pages explain scanning, caching, and applying results.
+
+## v1.12.7 — Episode synchronization fix
+
+- Episode runtimes are read from Kodi metadata without extra video-stream subqueries.
+- Missing or invalid runtimes no longer interrupt library synchronization.
+
+## v1.12.6 — Age ratings and episode details
+
+- RUS uses KLM’s numeric age scale, including PG → 6+. ENG displays Kodi’s original rating code.
+- Collection backdrops use the same 8 px blur as movie and series details.
+- The Seasons tab uses the same icon as the header. Each episode displays its premiere date and runtime next to the rating.
+
+## v1.12.5 — Collection scrolling and age ratings
+
+- Collection movie tables scroll with the page. Horizontal scrolling remains available on narrow screens.
+- Refresh data completes the title check immediately when all lookup results are already cached.
+- Age ratings appear as a number with a plus sign between the rating and the release year.
+
+## v1.12.4 — Media details and clearing search
+
+- Media detail backdrop blur increased to 8 px. Synopses return to 14 px, with additional space below alternate titles.
+- Media details add dividers after the rating and before the container format. Season counts precede episode counts.
+- Catalog and collection search fields now include a clear button.
+
+## v1.12.3 — Media details and alternate title refresh
+
+- Refresh data fetches alternate titles in batches. Media details display the saved subtitle immediately.
+- Media artwork is softly blurred. Genres are muted, and age ratings and counts sit with the main metadata.
+- WALL rating badges use the same palette in both themes. Light-theme table ratings keep their palette.
+- Dialog heading spacing and close-button corners are consistent. The WALL sort dropdown uses a pointer cursor.
+
+## v1.12.2 — Rating and sidebar colors
+
+- Updated rating text and icon colors in the light theme, with a dedicated color for a score of 10.
+- Updated the icon colors for eight sidebar sections in the light theme.
+
+## v1.12.1 — Bilingual titles and media detail layout
+
+- When the main title is English, the Russian title from Wikidata appears below it when available. Manual title editing was removed.
+- Genres appear above the title. Spacing around the episode, season, and dubbing counts increased to 20 px.
+- Rating text and icons are darker on light backgrounds. WALL poster ratings keep their colors.
+
 ## v1.12.0 — English titles and updated media details
 
 - KLM fills in missing English titles through Wikidata using IDs from Kodi. No token is required, and results are stored locally.

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {dubbingLabel, locale, t} from './i18n';
 import {computed,ref,watch,onMounted,onBeforeUnmount,nextTick} from 'vue';
-import {cursorTipFromMouse,cursorTipFromKeyboardFocus} from './cursorTooltip';
+import {ListChecks} from '@lucide/vue';
+import {cursorTipFromMouse,cursorTipFromKeyboardFocus,titleTipPosition} from './cursorTooltip';
 import DubbingOrderHandle from './DubbingOrderHandle.vue';
 type Dubbing = {id?:number,name:string,dubbing_type?:string|null,source?:'manual'|'file'};
 const props=defineProps<{names:(string|Dubbing)[],showAll?:boolean,editing?:boolean,scope?:string,saving?:boolean}>();
@@ -13,16 +14,18 @@ const flarrowVariants = computed(()=>{
  const labels = new Set(names.value.map(d=>d.name.trim().toLowerCase()));
  return labels.has('flarrow films') && labels.has('flarrowfilms');
 });
+const variantLabel=computed(()=>t('Варианты для сверки: Flarrow Films и FlarrowFilms'));
 function tooltipFor(d:Dubbing){
  if(d.source==='file')return t('Из файла');
  return d.dubbing_type?t(d.dubbing_type):t('Тип озвучки не указан');
 }
-const popup=ref<{label:string,top:number,left:number}|null>(null);
+const popup=ref<{label:string,top:number,left:number,below:boolean}|null>(null);
 function reveal(event:MouseEvent|FocusEvent,label:string){
  if(props.editing)return;
  const p=event instanceof MouseEvent?cursorTipFromMouse(event,330):cursorTipFromKeyboardFocus(event,330);
  if(!p)return;
- popup.value={label,top:p.y,left:p.x};
+ const position=titleTipPosition(p);
+ popup.value={label,top:position.y,left:position.x,below:position.below};
 }
 function conceal(){popup.value=null}
 
@@ -33,7 +36,7 @@ let observer:ResizeObserver|null=null;
 function measure(){
  if(props.showAll||props.editing){visible.value=props.names.length;return}
  const el=root.value;if(!el)return;
- const available=el.clientWidth;if(!available){visible.value=0;return}
+ const available=el.clientWidth-(flarrowVariants.value?36:0);if(available<=0){visible.value=0;return}
  const labels=names.value.map(d=>d.name);
  const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d');
  if(!ctx){visible.value=labels.length;return}
@@ -73,10 +76,28 @@ watch(()=>props.editing,conceal);
         @focus="reveal($event,overflowLabel())" @blur="conceal">+{{names.length-visible}}</span>
     </template>
     <span v-else class="muted">{{t('Не указаны')}}</span>
-    <small v-if="flarrowVariants" class="muted dubbing-variant-note">{{t('Варианты для сверки: Flarrow Films и FlarrowFilms')}}</small>
+    <span v-if="flarrowVariants&&!editing" class="season-dubbing-chip dubbing-variant-chip" tabindex="0"
+      :aria-label="variantLabel" @mouseenter="reveal($event,variantLabel)" @mousemove="reveal($event,variantLabel)"
+      @mouseleave="conceal" @focus="reveal($event,variantLabel)" @blur="conceal" @keydown.esc="conceal">
+      <ListChecks :size="16" aria-hidden="true"/>
+    </span>
     <Teleport to="body">
       <div v-if="popup&&!editing" class="klm-floating-popover klm-cursor-tooltip klm-dubbing-chip-tooltip" role="tooltip"
-        :style="{top:popup.top+'px',left:popup.left+'px'}">{{popup.label}}</div>
+        :data-below="popup.below||undefined" :style="{top:popup.top+'px',left:popup.left+'px'}">{{popup.label}}</div>
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+.season-dubbing-chips .dubbing-variant-chip {
+  justify-content:center;
+  width:30px;
+  min-width:30px;
+  padding:0;
+}
+.dubbing-variant-chip svg {flex:none}
+.dubbing-variant-chip:hover,.dubbing-variant-chip:focus-visible {
+  box-shadow:inset 0 0 0 1px currentColor;
+}
+.klm-dubbing-chip-tooltip[data-below] {transform:translate(-50%,0)}
+</style>

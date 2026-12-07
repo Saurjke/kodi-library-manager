@@ -49,7 +49,7 @@ def test_failed_sync_keeps_previous_snapshot(tmp_path, monkeypatch, fail_during_
         engine.dispose()
 
 
-def test_sync_preserves_original_titles_for_movie_and_show_details(tmp_path, monkeypatch):
+def test_sync_preserves_original_titles_and_episode_timing(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'klm.db'}")
     event.listen(engine, "connect", sqlite._register_unicode_search)
     for service in (sqlite, catalog_v4, system_service):
@@ -65,14 +65,34 @@ def test_sync_preserves_original_titles_for_movie_and_show_details(tmp_path, mon
     show = {"id": 4, "title": "Local show", "original_title": "Original show", "premiered": "2024-01-01",
             "plot": None, "genres": None, "rating": None, "poster": None, "fanart": None,
             "date_added": None, "in_progress": 0}
-    monkeypatch.setattr(catalog_v4, "read_extended_catalog", lambda: ([], [show], [], [], [], []))
+    episode = {"id": 5, "show_id": 4, "season_id": 6, "season_number": 1, "number": 1, "title": "Pilot",
+               "plot": None, "premiered": "2024-01-02", "kodi_runtime": " 1380 ", "rating": None, "thumb": None,
+               "file_path": "", "height": None, "date_added": None, "resume_seconds": None}
+    invalid_runtime = {**episode, "id": 7, "number": 2, "kodi_runtime": "90000000000000000000"}
+    unknown_runtime = {**episode, "id": 8, "number": 3, "kodi_runtime": "unknown", "premiered": None}
+    old_episode = {key: value for key, value in episode.items() if key != "kodi_runtime"}
+    old_episode.update(id=9, number=4, premiered=None)
+
+    def kodi_query(sql):
+        if "FROM tvshow t" in sql:
+            return [show]
+        if "FROM episode e LEFT JOIN files" in sql:
+            assert "e.c09 kodi_runtime" in sql
+            assert "iVideoDuration" not in sql
+            return [episode, invalid_runtime, unknown_runtime, old_episode]
+        return []
+
+    monkeypatch.setattr(catalog_v4, "query_all", kodi_query)
     try:
         sqlite.init_local_db()
-        app.sync()
+        assert app.sync()["success"]
         assert app.movie_detail(2)["original_title"] == "Original movie"
         assert app.movie_detail(3)["original_title"] is None
         detail = catalog_v4.show_detail(4)
         assert detail["original_title"] == "Original show"
         assert detail["premiered"] == "2024-01-01"
+        assert [(entry["premiered"], entry["runtime_seconds"]) for entry in detail["episodes"]] == [
+            ("2024-01-02", 1380), ("2024-01-02", None), (None, None), (None, None)
+        ]
     finally:
         engine.dispose()

@@ -288,6 +288,24 @@ def test_collection_counts_only_visible_dubbings(library):
     assert catalog_v4.collection_detail(230)["movies"][0]["dubbing_count"] == 2
 
 
+def test_collection_neighbors_follow_filtered_order_across_pages(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.execute(text("""INSERT INTO collections_local(id,title) VALUES
+            (100,'Set A'),(200,'SET A'),(300,'Series A'),(400,'Set Z'),(500,'Set B')"""))
+        connection.execute(text("""INSERT INTO movies(id,title,set_id) VALUES
+            (101,'Film 1',100),(102,'Film 2',100),(201,'Film 1',200),(202,'Film 2',200),
+            (301,'Film 1',300),(302,'Film 2',300),(401,'Film 1',400),(402,'Film 2',400),
+            (501,'Standalone',500)"""))
+
+    pages = [catalog_v4.list_collections("set", page=page, per_page=1) for page in (1, 2, 3)]
+    assert [page["items"][0]["id"] for page in pages] == [100, 200, 400]
+    for collection_id, previous_id, next_id in ((100, None, 200), (200, 100, 400), (400, 200, None)):
+        detail = catalog_v4.collection_detail(collection_id, "set")
+        assert (detail["previous_id"], detail["next_id"]) == (previous_id, next_id)
+    assert catalog_v4.collection_detail(100)["previous_id"] == 300
+
+
 def test_duplicate_start_and_stop_do_not_apply_partial_results(library, monkeypatch):
     _, _, source_id = library
     entered = Event()

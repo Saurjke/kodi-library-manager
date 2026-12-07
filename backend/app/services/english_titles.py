@@ -1,8 +1,9 @@
 import json
+import logging
 import re
 import unicodedata
 from threading import Lock
-from time import monotonic, time
+from time import sleep, time
 from typing import Literal
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -17,18 +18,19 @@ TABLES = {"movie": "movies", "series": "shows"}
 TMDB_PROPERTIES = {"movie": "P4947", "series": "P4983"}
 WIKIDATA_ENDPOINT = "https://query-next.wikidata.org/sparql"
 ENGLISH = "http://www.wikidata.org/entity/Q1860"
-_lookup_lock = Lock()
-_next_lookup = 0.0
+logger = logging.getLogger("uvicorn.error")
+_refresh_lock = Lock()
+_refresh_status = {"state": "idle", "checked": 0, "total": 0}
 
 
 def setup(db):
-    db.execute(text("""CREATE TABLE IF NOT EXISTS english_title_overrides (
-        media_type TEXT NOT NULL, media_id INTEGER NOT NULL, identity TEXT NOT NULL,
-        title TEXT NOT NULL, PRIMARY KEY (media_type, media_id)
-    )"""))
     db.execute(text("""CREATE TABLE IF NOT EXISTS wikidata_title_cache (
-        lookup_key TEXT PRIMARY KEY, title TEXT, original_english INTEGER NOT NULL, retry_after REAL
+        lookup_key TEXT PRIMARY KEY, title TEXT, original_english INTEGER NOT NULL, retry_after REAL,
+        russian_title TEXT
     )"""))
+    columns = {row[1] for row in db.exec_driver_sql("PRAGMA table_info(wikidata_title_cache)")}
+    if "russian_title" not in columns:
+        db.exec_driver_sql("ALTER TABLE wikidata_title_cache ADD COLUMN russian_title TEXT")
 
 
 def _normalize(value):
@@ -43,30 +45,18 @@ def _identifiers(item):
 
 
 def _media(db, kind: MediaType, media_id):
-    return db.execute(text(f"""SELECT title, original_title, year, imdb_id, tmdb_id
+    return db.execute(text(f"""SELECT title, original_title, imdb_id, tmdb_id
         FROM {TABLES[kind]} WHERE id=:id"""), {"id": media_id}).mappings().first()
 
 
-def _identity(item):
-    imdb, tmdb = _identifiers(item)
-    return f"imdb:{imdb}" if imdb else f"tmdb:{tmdb}" if tmdb else json.dumps(
-        [_normalize(item["title"]), item["year"]]
-    )
-
-
-def _state(db, kind, media_id, item):
+def _state(db, kind, item):
     imdb, tmdb = _identifiers(item)
     key = f"{kind}:{imdb}:{tmdb}" if imdb or tmdb else None
-    override = db.execute(text("""SELECT title FROM english_title_overrides
-        WHERE media_type=:kind AND media_id=:id AND identity=:identity"""),
-        {"kind": kind, "id": media_id, "identity": _identity(item)}).scalar()
-    if override is not None:
-        return {"title": override, "source": "manual", "lookup_available": False}, key
-
-    cache = db.execute(text("""SELECT title, original_english FROM wikidata_title_cache
+    cache = db.execute(text("""SELECT title, original_english, russian_title FROM wikidata_title_cache
         WHERE lookup_key=:key AND (retry_after IS NULL OR retry_after>:now)"""),
         {"key": key, "now": time()}).mappings().first() if key else None
-    title = cache["title"] if cache else None
+    wikidata_title = cache["title"] if cache else None
+    title = wikidata_title
     source = "wikidata" if title else None
     original = (item["original_title"] or "").strip()
     latin_original = all("LATIN" in unicodedata.name(char, "") for char in original if char.isalpha())
@@ -75,96 +65,134 @@ def _state(db, kind, media_id, item):
         or (cache["original_english"] and latin_original)
     ):
         title, source = original, "kodi"
+    primary = _normalize(item["title"])
+    primary_is_english = bool(primary and primary in {_normalize(title), _normalize(wikidata_title)})
+    russian_title = cache["russian_title"] if cache else None
     return {"title": title, "source": source,
-            "lookup_available": bool(key and cache is None and settings.klm_wikidata_enabled)}, key
+            "russian_title": russian_title or None,
+            "primary_is_english": primary_is_english}
 
 
 def read(kind: MediaType, media_id: int):
     with sqlite.sqlite_engine.connect() as db:
         item = _media(db, kind, media_id)
-        return _state(db, kind, media_id, item)[0] if item is not None else None
+        return _state(db, kind, item) if item is not None else None
 
 
-def set_manual(kind: MediaType, media_id: int, title: str | None):
-    title = " ".join((title or "").split())
-    with sqlite.sqlite_engine.begin() as db:
-        db.execute(text("BEGIN IMMEDIATE"))
-        item = _media(db, kind, media_id)
-        if item is None:
-            return None
-        params = {"kind": kind, "id": media_id, "identity": _identity(item), "title": title}
-        if title:
-            db.execute(text("""INSERT INTO english_title_overrides(media_type, media_id, identity, title)
-                VALUES (:kind,:id,:identity,:title)
-                ON CONFLICT(media_type,media_id) DO UPDATE SET identity=excluded.identity,title=excluded.title"""),
-                params)
-        else:
-            db.execute(text("DELETE FROM english_title_overrides WHERE media_type=:kind AND media_id=:id"), params)
-        return _state(db, kind, media_id, item)[0]
+def _localized_title(rows, language):
+    for field in ("title", "label"):
+        candidates = {
+            entry["value"].strip() for row in rows
+            if (entry := row.get(field)) and entry.get("xml:lang") == language and entry["value"].strip()
+        }
+        if candidates:
+            title = next(iter(candidates)) if len(candidates) == 1 else None
+            return title if title and len(title) <= 300 else None
+    return None
 
 
 def _match(rows):
     if len({row["item"]["value"] for row in rows}) != 1:
-        return None, False
-    titles = {row["title"]["value"].strip() for row in rows if row.get("title", {}).get("value", "").strip()}
-    labels = {row["label"]["value"].strip() for row in rows if row.get("label", {}).get("value", "").strip()}
+        return None, None, False
     languages = {row["lang"]["value"] for row in rows if "lang" in row}
-    candidates = titles or labels
-    title = next(iter(candidates)) if len(candidates) == 1 else None
-    if len(candidates) > 1:
-        return None, False
-    return title if title and len(title) <= 300 else None, languages == {ENGLISH}
+    return _localized_title(rows, "en"), _localized_title(rows, "ru"), languages == {ENGLISH}
 
 
-def _fetch(kind: MediaType, imdb: str, tmdb: str):
+def _fetch_batch(batch):
     # Identifiers are restricted to digits (and the IMDb tt prefix) before interpolation.
-    matches = []
-    if imdb:
-        matches.append(f'{{ ?item wdt:P345 "{imdb}" . }}')
-    if tmdb:
-        matches.append(f'{{ ?item wdt:{TMDB_PROPERTIES[kind]} "{tmdb}" . }}')
+    values = {"P345": [], "P4947": [], "P4983": []}
+    for index, (_, kind, imdb, tmdb) in enumerate(batch):
+        if imdb:
+            values["P345"].append(f'("{index}" "{imdb}")')
+        if tmdb:
+            values[TMDB_PROPERTIES[kind]].append(f'("{index}" "{tmdb}")')
+    matches = [
+        f'{{ VALUES (?key ?externalId) {{ {" ".join(ids)} }} ?item wdt:{prop} ?externalId . }}'
+        for prop, ids in values.items() if ids
+    ]
     query = f"""PREFIX wdt: <http://www.wikidata.org/prop/direct/>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-    SELECT DISTINCT ?item ?title ?label ?lang WHERE {{
-        {{ SELECT DISTINCT ?item WHERE {{ {" UNION ".join(matches)} }} LIMIT 2 }}
-        OPTIONAL {{ ?item wdt:P1476 ?title . FILTER(LANG(?title) = "en") }}
-        OPTIONAL {{ ?item rdfs:label ?label . FILTER(LANG(?label) = "en") }}
+    SELECT DISTINCT ?key ?item ?title ?label ?lang WHERE {{
+        {{ SELECT DISTINCT ?key ?item WHERE {{ {" UNION ".join(matches)} }} }}
+        OPTIONAL {{ ?item wdt:P1476 ?title . FILTER(LANG(?title) IN ("en", "ru")) }}
+        OPTIONAL {{ ?item rdfs:label ?label . FILTER(LANG(?label) IN ("en", "ru")) }}
         OPTIONAL {{ ?item wdt:P364 ?lang . }}
-    }} LIMIT 50"""
+    }}"""
     params = urlencode({"query": query, "timeout": "4s"})
     request = Request(f"{WIKIDATA_ENDPOINT}?{params}", headers={
         "Accept": "application/sparql-results+json",
         "User-Agent": "KodiLibraryManager/1.12 (https://github.com/Saurjke/kodi-library-manager)",
     })
     with urlopen(request, timeout=8) as response:
-        rows = json.loads(response.read(131_072))["results"]["bindings"]
-    return _match(rows) if len(rows) < 50 else (None, False)
+        rows = json.loads(response.read(524_288))["results"]["bindings"]
+    grouped = [[] for _ in batch]
+    for row in rows:
+        grouped[int(row["key"]["value"])].append(row)
+    return [_match(group) for group in grouped]
 
 
-def lookup(kind: MediaType, media_id: int):
-    global _next_lookup
-    if not _lookup_lock.acquire(blocking=False):
-        return read(kind, media_id)
+def _pending():
+    pending = {}
+    with sqlite.sqlite_engine.connect() as db:
+        cached = set(db.execute(text("""SELECT lookup_key FROM wikidata_title_cache
+            WHERE russian_title IS NOT NULL AND (retry_after IS NULL OR retry_after>:now)"""),
+            {"now": time()}).scalars())
+        for kind, table in TABLES.items():
+            for item in db.execute(text(f"SELECT imdb_id,tmdb_id FROM {table}")).mappings():
+                imdb, tmdb = _identifiers(item)
+                key = f"{kind}:{imdb}:{tmdb}"
+                if (imdb or tmdb) and key not in cached:
+                    pending[key] = (key, kind, imdb, tmdb)
+    return list(pending.values())
+
+
+def refresh_status():
+    return _refresh_status
+
+
+def begin_refresh():
+    global _refresh_status
+    with _refresh_lock:
+        if _refresh_status["state"] == "running":
+            return None
+        pending = _pending() if settings.klm_wikidata_enabled else []
+        _refresh_status = {
+            "state": "running" if pending else "completed",
+            "checked": 0,
+            "total": len(pending),
+        }
+        return pending
+
+
+def refresh(pending):
+    global _refresh_status
+    checked = 0
+    total = len(pending)
     try:
-        with sqlite.sqlite_engine.connect() as db:
-            item = _media(db, kind, media_id)
-            if item is None:
-                return None
-            state, key = _state(db, kind, media_id, item)
-        if not state["lookup_available"] or monotonic() < _next_lookup:
-            return state
-        try:
-            title, original_english = _fetch(kind, *_identifiers(item))
-        except (OSError, ValueError, KeyError, TypeError):
-            # A network or response error is temporary. Keep the previous local state.
-            _next_lookup = monotonic() + 60
-            return state
-        _next_lookup = monotonic() + 0.5
-        retry_after = None if title or original_english else time() + 7 * 86400
-        with sqlite.sqlite_engine.begin() as db:
-            db.execute(text("""INSERT OR REPLACE INTO wikidata_title_cache
-                (lookup_key,title,original_english,retry_after) VALUES (:key,:title,:english,:retry_after)"""),
-                {"key": key, "title": title, "english": int(original_english), "retry_after": retry_after})
-        return read(kind, media_id)
-    finally:
-        _lookup_lock.release()
+        for start in range(0, total, 20):
+            batch = pending[start:start + 20]
+            if start:
+                sleep(0.5)
+            results = _fetch_batch(batch)
+            rows = [
+                {"key": key, "title": title, "russian_title": russian or "", "english": int(original_english),
+                 "retry_after": None if title or russian or original_english else time() + 7 * 86400}
+                for (key, *_), (title, russian, original_english) in zip(batch, results, strict=True)
+            ]
+            with sqlite.sqlite_engine.begin() as db:
+                db.execute(text("""INSERT INTO wikidata_title_cache
+                    (lookup_key,title,russian_title,original_english,retry_after)
+                    VALUES (:key,:title,:russian_title,:english,:retry_after)
+                    ON CONFLICT(lookup_key) DO UPDATE SET
+                        title=COALESCE(excluded.title,wikidata_title_cache.title),
+                        russian_title=excluded.russian_title,
+                        original_english=CASE WHEN excluded.title IS NULL AND excluded.original_english=0
+                            THEN wikidata_title_cache.original_english ELSE excluded.original_english END,
+                        retry_after=CASE WHEN wikidata_title_cache.retry_after IS NULL THEN NULL ELSE excluded.retry_after END"""), rows)
+            checked += len(batch)
+            _refresh_status = {"state": "running", "checked": checked, "total": total}
+    except Exception:
+        logger.exception("Could not refresh localized Wikidata titles")
+        _refresh_status = {"state": "error", "checked": checked, "total": total}
+    else:
+        _refresh_status = {"state": "completed", "checked": checked, "total": total}
