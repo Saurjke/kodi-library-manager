@@ -1,5 +1,5 @@
 FROM nginx:alpine
-LABEL org.opencontainers.image.version="1.16.0"
+LABEL org.opencontainers.image.version="1.16.2"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # LIGHT releases already include the production build.
 COPY dist/index.html /usr/share/nginx/html/index.html

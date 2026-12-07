@@ -7,6 +7,7 @@ from app.db.sqlite import sqlite_engine
 from app.services import duplicates
 from app.services.audio_probe import DUBBING_TYPES, excluded_dubbing_name, name_key
 from app.services.catalog_filters import SHOW_DUB_COUNT, catalog_facets, catalog_order, video_filter_clauses
+from app.services.english_titles import title_search_clause
 
 def year(v):
     try:
@@ -202,7 +203,8 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
     duplicate_filter = 'duplicates' in filters
     if duplicate_filter:
         clauses.append(duplicates.duplicate_clause('shows'))
-    if q:clauses.append("instr(klm_casefold(COALESCE(title,'')), klm_casefold(:q)) > 0");args['q']=q
+    if q:
+        clauses.append(title_search_clause('series', q, args))
     if year_filter:
         try:args['year']=int(year_filter);clauses.append('year=:year')
         except (ValueError,TypeError):pass

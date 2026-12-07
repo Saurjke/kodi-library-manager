@@ -1,4 +1,9 @@
 {
+  "Плавное появление блоков на главной": "Dashboard scroll animations",
+  "Сводка, карточки сервера, кандидаты на замену и графики снова плавно появляются при прокрутке главной в обе стороны.": "Dashboard summaries, server cards, replacement candidates, and charts fade and slide into view when scrolling in either direction.",
+  "Поиск по альтернативным названиям": "Search by alternate titles",
+  "Поиск фильмов и сериалов учитывает основное и оригинальное названия Kodi, а также сохранённые переводы.": "Movie and TV searches match primary and original Kodi titles as well as saved translations.",
+  "Список сортировки в режиме WALL оформлен в одном стиле с кнопкой «Фильтры».": "The poster wall sort menu uses the same button style as Filters.",
   "Управление озвучками и светлые наборы бейджей": "Dubbing controls and light-theme badge packs",
   "Кнопка редактирования озвучек расположена рядом с вкладками. Подсказка о перестановке открывается по иконке.": "The dubbing edit button sits next to the tabs. A help icon explains how to reorder dubbings.",
   "Подсказки кнопок и метаданных открываются в фирменных поповерах KLM.": "Controls and media metadata use KLM's styled tooltips.",

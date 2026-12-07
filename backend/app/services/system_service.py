@@ -7,6 +7,7 @@ from app.repositories.kodi_repository import KodiRepository
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
 from app.services.catalog_filters import MOVIE_DUB_COUNT, catalog_facets, catalog_order, video_filter_clauses
+from app.services.english_titles import title_search_clause
 from sqlalchemy import text
 from datetime import datetime, timezone
 
@@ -59,9 +60,10 @@ class SystemService:
             logger.exception("Could not start the poster scan after synchronization")
         return {"extended":extra,"success":True,"synced_count":len(rows),"database":info['database'],"synced_at":now}
     def list_movies(self,q=None,page=1,per_page=50,sort='title',filters=None,collection_id=None,year='',genre='',desc=False):
-        where="WHERE instr(klm_casefold(COALESCE(title,'')), klm_casefold(:q)) > 0" if q else ''
-        params={'q':q} if q else {}
+        params={}
         conditions=[]
+        if q:
+            conditions.append(title_search_clause('movie', q, params))
         if year and str(year).isdigit(): conditions.append('year = :year'); params['year']=int(year)
         if genre: conditions.append('genres LIKE :genre'); params['genre']='%'+genre+'%'
         filters=set((filters or '').lower().split(','))
@@ -81,7 +83,7 @@ class SystemService:
         if collection_id is not None:
             conditions.append('set_id = :collection_id')
             params['collection_id'] = collection_id
-        if conditions: where += (' AND ' if where else 'WHERE ') + ' AND '.join(conditions)
+        where = 'WHERE ' + ' AND '.join(conditions) if conditions else ''
 
         order = catalog_order(sort, desc, filters, MOVIE_DUB_COUNT)
         with sqlite_engine.connect() as c:

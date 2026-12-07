@@ -254,7 +254,7 @@ const smartMedia=ref<'movies'|'series'>('movies');
 const catalogMedia=ref<'movies'|'series'|'collection'>('movies');
 const related=ref<MediaSummary[]>([]);
 const relatedShows=ref<MediaSummary[]>([]);
-const portalVersion='v1.16.0';
+const portalVersion='v1.16.2';
 
 const standardBadges={value:'standard',label:'Стандартные'} as const;
 const badgeOptionsByTheme={
@@ -1478,7 +1478,7 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
 <template v-if="section!=='audio-scan'">
 <p v-if="error&&section!=='dashboard'" class="error" role="alert">{{t(error)}}</p>
 <section v-if="section==='dashboard'" class="dashboard" :aria-busy="dashboardLoading">
-<section class="summary"><div class="klm-summary-stat"><small>{{ t('Фильмов в Kodi') }}</small><strong>{{status?.movie_count??'—'}}</strong></div><div class="klm-summary-stat"><small>{{ t('В локальном каталоге') }}</small><strong>{{syncState?.local_count??0}}</strong></div><div class="klm-summary-stat klm-summary-date"><small>{{ t('Последняя синхронизация') }}</small><strong class="date">{{syncState?.last_sync?new Date(syncState.last_sync).toLocaleString(locale):t('Ещё не выполнялась')}}</strong></div><div class="klm-sync-control" :class="['klm-sync-'+syncFeedback,{'klm-sync-settling':syncButtonSettling}]">
+<section v-reveal class="summary"><div class="klm-summary-stat"><small>{{ t('Фильмов в Kodi') }}</small><strong>{{status?.movie_count??'—'}}</strong></div><div class="klm-summary-stat"><small>{{ t('В локальном каталоге') }}</small><strong>{{syncState?.local_count??0}}</strong></div><div class="klm-summary-stat klm-summary-date"><small>{{ t('Последняя синхронизация') }}</small><strong class="date">{{syncState?.last_sync?new Date(syncState.last_sync).toLocaleString(locale):t('Ещё не выполнялась')}}</strong></div><div class="klm-sync-control" :class="['klm-sync-'+syncFeedback,{'klm-sync-settling':syncButtonSettling}]">
   <div class="klm-sync-info" aria-live="polite">
    <div v-if="syncProgressVisible" class="klm-sync-progress-wrap">
     <span class="klm-sync-caption" :class="{'klm-sync-caption-success':syncFeedback==='success'}">{{syncFeedback==='running'?t('Синхронизируем медиатеку…'):syncFeedback==='success'?t('Синхронизация прошла успешно'):syncFeedback==='error'?t('Не удалось обновить медиатеку'):''}}</span>
@@ -1498,20 +1498,20 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
 
 <p v-if="error" class="error" role="alert">{{t(error)}}</p>
 <section class="klm-platform-grid" :aria-label="t('Технологии и сервер Kodi Library Manager')">
-  <article class="klm-platform-card klm-platform-stack">
+  <article v-reveal class="klm-platform-card klm-platform-stack">
    <div class="klm-platform-icon"><Code2 :size="26" :stroke-width="1.8" aria-hidden="true" /></div>
    <div class="klm-platform-content"><div class="klm-platform-kicker">{{ t('ТЕХНОЛОГИИ') }}</div><h3>{{ t('На чём работает KLM') }}</h3>
     <div class="klm-platform-parts"><div><span>{{ t('Фронтенд') }}</span><strong>Vue 3 · TypeScript · Vite 7</strong><small>{{ t('Интерфейс и Nginx') }}</small></div><div><span>{{ t('Бэкенд') }}</span><strong>FastAPI · Python 3.13</strong><small>{{ t('MariaDB Kodi · локальная SQLite') }}</small></div></div>
    </div>
   </article>
-  <article class="klm-platform-card klm-platform-host">
+  <article v-reveal class="klm-platform-card klm-platform-host">
    <div class="klm-platform-icon"><ServerCog :size="26" :stroke-width="1.8" aria-hidden="true" /></div>
    <div class="klm-platform-content"><div class="klm-platform-kicker">{{ t('ИНФРАСТРУКТУРА') }}</div><h3>{{ t('Сервер медиатеки') }}</h3>
     <div class="klm-platform-parts"><div><span>{{ t('Развёртывание') }}</span><strong>{{ t('Docker · NAS / сервер') }}</strong><small>{{runtimeInfo?.architecture||t('Архитектура определяется…')}} · Linux</small></div><div><span>{{ t('Аппаратная платформа') }}</span><strong>{{runtimeInfo?.cpu_model||t('Характеристики загружаются…')}}</strong><small>{{runtimeInfo?.logical_cpus?runtimeInfo.logical_cpus+t(' логических CPU'):t('CPU не определён')}} · {{runtimeInfo?.memory_gib?runtimeInfo.memory_gib+t(' ГБ RAM'):t('RAM не определена')}}{{runtimeInfo?.hardware_model?' · '+runtimeInfo.hardware_model:''}}</small></div></div>
    </div>
   </article>
  </section>
-  <div class="dash-heading">
+  <div v-reveal class="dash-heading">
    <div class="dashboard-overview-title">
     <h2>{{t('Обзор медиатеки')}}</h2>
     <p>{{t('Фильмы, сериалы, эпизоды, аудиодорожки и статус просмотра.')}}</p>
@@ -1545,14 +1545,14 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
     <small>{{t(card.label)}}</small>
    </div>
   </div>
-  <ReplacementQueue v-model="replacementQueueState" :candidates="dashboard?.replacement_candidates||[]" @open="openReplacement"/>
+  <ReplacementQueue v-reveal v-model="replacementQueueState" :candidates="dashboard?.replacement_candidates||[]" @open="openReplacement"/>
   <div id="quality-overview" class="dash-panels">
-    <section class="analytics-panel chart-fill-panel chart-resolution-panel">
+    <section v-reveal class="analytics-panel chart-fill-panel chart-resolution-panel">
       <div class="panel-heading"><h3>{{t('Разрешение видео')}}</h3><span>{{t('Количество фильмов')}}</span></div>
       <DashboardBars :items="dashboardResolutions" focal="4K" interactive @select="dashboardToCatalog('resolution',$event)"/>
       <p v-if="dashboardResolutions.length" class="chart-footnote">{{t('Низкое разрешение — обобщённая категория видео ниже Full HD (1080p) или с неустановленным разрешением. В каталоге такие записи обозначаются чипсом LC.')}}</p>
     </section>
-    <section class="analytics-panel">
+    <section v-reveal class="analytics-panel">
       <div class="panel-heading">
         <h3>{{t('HDR и Dolby Vision')}}</h3>
         <span>DV: {{chartNumber.format(dashboard?.hdr_dv_total||0)}} {{t('· по видеофайлам')}}</span>
@@ -1562,7 +1562,7 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
     </section>
   </div>
 
-  <section class="analytics-panel" :aria-label="t('Аналитика рейтингов медиатеки')">
+  <section v-reveal class="analytics-panel" :aria-label="t('Аналитика рейтингов медиатеки')">
     <div class="panel-heading">
       <div><h3>{{t('Распределение рейтингов')}}</h3><p>{{t('Оценки Kodi по диапазонам. Шкала общая для всех категорий.')}}</p></div>
       <span>{{t('Количество произведений')}}</span>
@@ -1595,13 +1595,13 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
   </section>
 
   <div class="dashboard-chart-pair">
-    <section class="analytics-panel">
+    <section v-reveal class="analytics-panel">
       <div class="panel-heading">
         <div><h3>{{t('Календарь выхода фильмов')}}</h3><p>{{t('Количество фильмов по годам выпуска · по данным Kodi')}}</p></div>
       </div>
       <DashboardYearMap :items="dashboard?.release_years||[]" @select="openCalendarYear"/>
     </section>
-    <section class="analytics-panel">
+    <section v-reveal class="analytics-panel">
       <div class="panel-heading"><h3>{{t('Состав медиатеки')}}</h3></div>
       <DashboardShare :title="t('Состав медиатеки')" :items="libraryComposition" ring :total-label="t('произведений')">
         <p class="chart-footnote">{{t('Анимация выделяется по жанрам Kodi и не дублируется в фильмах и сериалах.')}}</p>
@@ -1611,28 +1611,28 @@ onBeforeUnmount(()=>{window.removeEventListener('scroll',hideControlTooltip,true
 
   <p v-if="!dashboard?.has_cached_data" class="dash-note">{{t('Для графиков по разрешению, кодекам и жанрам сначала нажми «Синхронизировать».')}}</p>
   <div class="dash-panels">
-    <section v-for="group in audioCharts" :key="group.key" class="analytics-panel" :class="'chart-'+group.key">
+    <section v-for="group in audioCharts" :key="group.key" v-reveal class="analytics-panel" :class="'chart-'+group.key">
       <div class="panel-heading"><h3>{{t(group.title)}}</h3><span>{{t('По данным Kodi')}}</span></div>
       <DashboardBars :items="group.items.slice(0,4)"/>
       <AudioOverflowPopover v-if="group.items.length>4" :title="t(group.title)" :label="t(group.more)" :items="group.items"/>
     </section>
-    <section class="analytics-panel chart-video-codecs">
+    <section v-reveal class="analytics-panel chart-video-codecs">
       <div class="panel-heading"><h3>{{t('Видеокодеки')}}</h3><span>{{t('Количество фильмов')}}</span></div>
       <DashboardBars :items="dashboard?.codecs||[]" interactive @select="dashboardToCatalog('codecs',$event)"/>
     </section>
-    <section class="analytics-panel chart-genre-panel">
+    <section v-reveal class="analytics-panel chart-genre-panel">
       <div class="panel-heading"><h3>{{t('Топ-10 жанров')}}</h3><span>{{t('Количество фильмов')}}</span></div>
       <DashboardBars :items="genreBars" interactive @select="dashboardToCatalog('genres',$event)"/>
     </section>
-    <section class="analytics-panel chart-decade-panel chart-fill-panel">
+    <section v-reveal class="analytics-panel chart-decade-panel chart-fill-panel">
       <div class="panel-heading"><h3>{{t('Годы выпуска')}}</h3><span>{{t('По десятилетиям')}}</span></div>
       <DashboardBars :items="decadeBars" chronological/>
     </section>
-    <section class="analytics-panel chart-top-dubbings chart-top-series">
+    <section v-reveal class="analytics-panel chart-top-dubbings chart-top-series">
       <div class="panel-heading"><h3>{{t('Топ-10 озвучек сериалов')}}</h3><span>{{t('Количество сериалов')}}</span></div>
       <DashboardBars :items="dashboard?.top_dubbings?.series||[]"/>
     </section>
-    <section class="analytics-panel chart-top-dubbings chart-top-movies">
+    <section v-reveal class="analytics-panel chart-top-dubbings chart-top-movies">
       <div class="panel-heading"><h3>{{t('Топ-10 озвучек фильмов')}}</h3><span>{{t('Количество фильмов')}}</span></div>
       <DashboardBars :items="dashboard?.top_dubbings?.movies||[]"/>
     </section>

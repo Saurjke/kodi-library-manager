@@ -2,6 +2,15 @@
 
 All project changes, with the newest release first.
 
+## v1.16.2 — Dashboard scroll animations
+
+- Dashboard summaries, server cards, replacement candidates, and charts fade and slide into view when scrolling in either direction.
+
+## v1.16.1 — Search by alternate titles
+
+- Movie and TV searches match primary and original Kodi titles as well as saved translations.
+- The poster wall sort menu uses the same button style as Filters.
+
 ## v1.16.0 — Dubbing controls and light-theme badge packs
 
 - The dubbing edit button sits next to the tabs. A help icon explains how to reorder dubbings.

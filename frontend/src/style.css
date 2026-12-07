@@ -149,7 +149,8 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .media-meta-tags .media-quality-chip{white-space:nowrap}
 /* v0.18.0: dropdown rendered in-app, genre tooltip in body, compact reset icon */
 .dark-select{position:relative;min-width:145px;flex:0 0 auto;z-index:35}
-.dark-select-trigger{width:100%;height:32px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 11px!important;background:var(--palette-surface-89);border:1px solid var(--palette-line-69);border-radius:10px;color:var(--palette-ink-105);white-space:nowrap}
+.dark-select-trigger{width:100%;white-space:nowrap}
+.dark-select-trigger:not(.dashboard-action){height:32px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 11px!important;background:var(--palette-surface-89);border:1px solid var(--palette-line-69);border-radius:10px;color:var(--palette-ink-105)}
 .dark-select-trigger .dark-select-chevron{width:15px;height:15px;fill:none;color:inherit;stroke:currentColor;stroke-width:2;flex:none;transition:transform .18s ease}
 .dark-select-trigger[aria-expanded="true"] .dark-select-chevron{transform:rotate(180deg)}
 @media(prefers-reduced-motion:reduce){.dark-select-trigger .dark-select-chevron{transition:none}}

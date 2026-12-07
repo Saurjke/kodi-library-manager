@@ -37,11 +37,31 @@ def _normalize(value):
     return " ".join(unicodedata.normalize("NFKC", value or "").split()).casefold()
 
 
-def _identifiers(item):
-    imdb = str(item["imdb_id"] or "").strip().lower()
-    tmdb = str(item["tmdb_id"] or "").strip()
-    return (imdb if re.fullmatch(r"tt[0-9]{1,14}", imdb) else "",
-            tmdb if re.fullmatch(r"[1-9][0-9]{0,9}", tmdb) else "")
+def _lookup_identity(kind, imdb_id, tmdb_id):
+    imdb = str(imdb_id or "").strip().lower()
+    tmdb = str(tmdb_id or "").strip()
+    imdb = imdb if re.fullmatch(r"tt[0-9]{1,14}", imdb) else ""
+    tmdb = tmdb if re.fullmatch(r"[1-9][0-9]{0,9}", tmdb) else ""
+    return (f"{kind}:{imdb}:{tmdb}" if imdb or tmdb else None, imdb, tmdb)
+
+
+def cache_key(kind, imdb_id, tmdb_id):
+    return _lookup_identity(kind, imdb_id, tmdb_id)[0]
+
+
+def title_search_clause(kind: MediaType, query: str, params: dict) -> str:
+    table = TABLES[kind]
+    params.update(q=query.casefold(), title_cache_now=time())
+    return f"""(
+        instr(klm_casefold({table}.title), :q) > 0
+        OR instr(klm_casefold({table}.original_title), :q) > 0
+        OR EXISTS (
+            SELECT 1 FROM wikidata_title_cache AS alt
+            WHERE alt.lookup_key = klm_title_cache_key('{kind}', {table}.imdb_id, {table}.tmdb_id)
+              AND (alt.retry_after IS NULL OR alt.retry_after > :title_cache_now)
+              AND (instr(klm_casefold(alt.title), :q) > 0 OR instr(klm_casefold(alt.russian_title), :q) > 0)
+        )
+    )"""
 
 
 def _media(db, kind: MediaType, media_id):
@@ -50,8 +70,7 @@ def _media(db, kind: MediaType, media_id):
 
 
 def _state(db, kind, item):
-    imdb, tmdb = _identifiers(item)
-    key = f"{kind}:{imdb}:{tmdb}" if imdb or tmdb else None
+    key = cache_key(kind, item["imdb_id"], item["tmdb_id"])
     cache = db.execute(text("""SELECT title, original_english, russian_title FROM wikidata_title_cache
         WHERE lookup_key=:key AND (retry_after IS NULL OR retry_after>:now)"""),
         {"key": key, "now": time()}).mappings().first() if key else None
@@ -139,9 +158,8 @@ def _pending():
             {"now": time()}).scalars())
         for kind, table in TABLES.items():
             for item in db.execute(text(f"SELECT imdb_id,tmdb_id FROM {table}")).mappings():
-                imdb, tmdb = _identifiers(item)
-                key = f"{kind}:{imdb}:{tmdb}"
-                if (imdb or tmdb) and key not in cached:
+                key, imdb, tmdb = _lookup_identity(kind, item["imdb_id"], item["tmdb_id"])
+                if key and key not in cached:
                     pending[key] = (key, kind, imdb, tmdb)
     return list(pending.values())
 

@@ -51,7 +51,7 @@ async function resetAppliedFilters() {
 <template>
   <div class="wall-catalog-tools">
     <div class="wall-catalog-sort">
-      <DarkSelect :model-value="sort" :options="sortOptions" :label="t('Сортировка')"
+      <DarkSelect :model-value="sort" :options="sortOptions" :label="t('Сортировка')" action
         @update:model-value="field=>emit('sort',field,field===sort?desc:field!=='name')"/>
       <button type="button" class="dashboard-action wall-sort-direction"
         :aria-label="t(desc?'Сортировка по убыванию':'Сортировка по возрастанию')"
@@ -104,7 +104,7 @@ async function resetAppliedFilters() {
 .wall-catalog-tools {flex-wrap:wrap;margin-block:0 15px}
 .wall-catalog-sort {flex:0 1 auto}
 .wall-catalog-sort .dark-select {min-width:0}
-.wall-catalog-sort :deep(.dark-select-trigger) {min-height:40px;cursor:pointer}
+.wall-catalog-sort :deep(.dark-select-trigger) {gap:16px}
 .wall-sort-direction {width:40px;padding:0;flex:none}
 .wall-filter-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:100%;margin-inline-start:auto}
 .wall-filter-count {min-width:1.55em;padding-inline:.2em;border-radius:.3em;background:var(--table-row-highlight);font-weight:700}

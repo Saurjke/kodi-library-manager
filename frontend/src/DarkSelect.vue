@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ChevronDown} from '@lucide/vue';
 import {ref,computed,onMounted,onBeforeUnmount,nextTick} from 'vue';
-const props=defineProps<{modelValue:string,label:string,options:{value:string,label:string}[],local?:boolean}>();
+const props=defineProps<{modelValue:string,label:string,options:{value:string,label:string}[],local?:boolean,action?:boolean}>();
 const emit=defineEmits<{(e:'update:modelValue',value:string):void}>();
 const open=ref(false),root=ref<HTMLElement|null>(null),menu=ref<HTMLElement|null>(null);
 const trigger=ref<HTMLButtonElement|null>(null);
@@ -63,7 +63,7 @@ onBeforeUnmount(()=>{document.removeEventListener('pointerdown',outside);window.
 </script>
 <template>
  <div ref="root" class="dark-select">
-  <button ref="trigger" type="button" class="dark-select-trigger" :aria-label="label" aria-haspopup="listbox"
+  <button ref="trigger" type="button" class="dark-select-trigger" :class="{'dashboard-action':action}" :aria-label="label" aria-haspopup="listbox"
    :aria-expanded="open" @click="toggle" @keydown.down.prevent="toggle">
    {{current}}<ChevronDown class="klm-icon dark-select-chevron" :size="17" aria-hidden="true"/>
   </button>

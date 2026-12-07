@@ -11,7 +11,9 @@ def _unicode_casefold(value):
 @event.listens_for(sqlite_engine, 'connect')
 def _register_unicode_search(dbapi_connection, connection_record):
     from app.services.audio_probe import dubbing_type_for_name, excluded_dubbing_name, name_key
+    from app.services.english_titles import cache_key
     dbapi_connection.create_function('klm_casefold', 1, _unicode_casefold, deterministic=True)
+    dbapi_connection.create_function('klm_title_cache_key', 3, cache_key, deterministic=True)
     dbapi_connection.create_function('klm_dub_key', 1, name_key, deterministic=True)
     dbapi_connection.create_function('klm_dub_excluded', 1, excluded_dubbing_name, deterministic=True)
     dbapi_connection.create_function('klm_dub_type', 1, dubbing_type_for_name, deterministic=True)
