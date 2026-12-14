@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import {computed, ref, useId} from 'vue';
+import {computed, ref} from 'vue';
 import {ArrowUpRight} from '@lucide/vue';
+import DashboardPlot from './DashboardPlot.vue';
 import TitlePopover from './TitlePopover.vue';
-import {type ChartValue} from './dashboardCharts';
+import {barPaint, chartColor, plotGrid, translucent, type ChartHit, type ChartValue, type PlotTheme} from './dashboardCharts';
 import {locale, t} from './i18n';
 
 const props = defineProps<{
@@ -15,7 +16,6 @@ const props = defineProps<{
   focal?: string;
 }>();
 const emit = defineEmits<{select: [name: string]}>();
-const chartId = useId();
 const hovered = ref<string|null>(null);
 const focused = ref<string|null>(null);
 const active = computed(() => hovered.value ?? focused.value);
@@ -25,53 +25,78 @@ const percentage = computed(() => new Intl.NumberFormat(locale.value,{style:'per
 const seriesColors = ['blue','teal','violet','orange','pink','cyan','gold','lilac','lime'];
 
 const slices = computed(() => {
-  let offset = 0;
   return [...props.items].sort((a,b) => b.value - a.value).map((item, index) => {
     const share = total.value ? item.value / total.value : 0;
     const color = item.color ?? 'var(--chart-series-'+seriesColors[index%seriesColors.length]+')';
-    const slice = {...item, share, offset, color};
-    offset += share;
-    return slice;
+    return {...item, share, color};
   });
 });
 const accent = computed(() => slices.value.find(item => item.name===props.focal && item.share)?.name ?? slices.value[0]?.name);
 const segments = computed(() => slices.value.filter(item => item.share > 0));
 const activeSlice = computed(() => slices.value.find(item => item.name===active.value));
+const activeHit = computed(() => {
+  const index = segments.value.findIndex(item => item.name===active.value);
+  return index<0 ? null : props.ring ? {dataIndex:index} : {dataIndex:0,seriesIndex:index};
+});
+
+function itemFor(hit: ChartHit) {
+  return segments.value[props.ring ? hit.dataIndex : (hit.seriesIndex ?? -1)];
+}
+function inspect(hit: ChartHit|null) {
+  hovered.value = hit ? itemFor(hit)?.name ?? null : null;
+}
+function select(hit: ChartHit) {
+  const item = itemFor(hit);
+  if (props.interactive && item) emit('select',item.name);
+}
+
+function options(theme: PlotTheme) {
+  const data = segments.value.map(item => {
+    const tone = chartColor(theme,item.color);
+    const focal = item.name === accent.value;
+    const paint = barPaint(tone, focal, true);
+    return {
+      name:item.name, value:item.value,
+      itemStyle:props.ring ? {
+        ...paint,
+        color:{type:'radial' as const,x:.5,y:.5,r:.5,colorStops:paint.color.colorStops},
+      } : {color:translucent(tone,focal ? 68 : 42),borderColor:translucent(tone,72),borderWidth:1},
+      emphasis:{itemStyle:{color:props.ring ? barPaint(tone,true,true).color : translucent(tone,88)}},
+    };
+  });
+  if (props.ring) {
+    return {series:[{
+      id:'composition',type:'pie',radius:['54%','92%'],startAngle:90,padAngle:0,
+      animationType:'expansion',label:{show:false},labelLine:{show:false},
+      emphasis:{focus:'self',scale:true,scaleSize:3},cursor:'default',data,
+    }]};
+  }
+  return {
+    grid:plotGrid,
+    xAxis:{type:'value',show:false,max:total.value},
+    yAxis:{type:'category',show:false,data:['share']},
+    series:data.map((item,index)=>({
+      id:item.name,name:item.name,type:'bar',stack:'share',barWidth:'100%',
+      animationDelay:()=>Math.min(index*32,220),cursor:props.interactive ? 'pointer' : 'default',
+      emphasis:{focus:'series',itemStyle:item.emphasis.itemStyle},
+      data:[item],
+    })),
+  };
+}
 </script>
 
 <template>
   <div v-if="total" class="chart-share" :class="{'chart-share-composition':ring,'chart-share-interactive':interactive}">
-    <svg v-if="ring" class="chart-share-ring" viewBox="0 0 120 120" role="img"
-      :aria-labelledby="chartId+'-title '+chartId+'-desc'">
-      <title :id="chartId+'-title'">{{title}}</title>
-      <desc :id="chartId+'-desc'">{{t('Длина дуги показывает долю категории от общего количества.')}}</desc>
-      <g transform="rotate(-90 60 60)">
-        <g v-for="item in segments" :key="item.name" class="chart-share-arc"
-          :class="{'chart-share-focal':item.name===accent,'is-muted':active!==null&&active!==item.name,'is-active':active===item.name}"
-          :style="{'--chart-share-color':item.color}" @mouseenter="hovered=item.name" @mouseleave="hovered=null">
-          <circle v-for="line in ['outline','fill']" :key="line" :class="'chart-share-arc-'+line"
-            cx="60" cy="60" r="44" pathLength="100" :stroke-dasharray="`${item.share*100} 100`"
-            :stroke-dashoffset="-item.offset*100"/>
-        </g>
-      </g>
-      <text v-if="activeSlice" class="chart-number" x="60" y="60" dominant-baseline="central"
-        text-anchor="middle" aria-hidden="true">{{percentage.format(activeSlice.share)}}</text>
-    </svg>
-    <svg v-else class="chart-share-plot" viewBox="0 0 800 24" preserveAspectRatio="none" role="img"
-      :aria-labelledby="chartId+'-title '+chartId+'-desc'">
-      <title :id="chartId+'-title'">{{title}}</title>
-      <desc :id="chartId+'-desc'">{{t('Ширина сегмента показывает долю категории от общего количества.')}}</desc>
-      <rect v-for="item in segments" :key="item.name" :style="{'--chart-share-color':item.color}"
-        :x="item.offset*800" y="1" :width="item.share*800" height="22" vector-effect="non-scaling-stroke"
-        :class="{'chart-share-focal':item.name===accent,'is-muted':active!==null&&active!==item.name,'is-active':active===item.name}"
-        @mouseenter="hovered=item.name" @mouseleave="hovered=null" @click="interactive && emit('select',item.name)"/>
-    </svg>
+    <div :class="ring ? 'chart-share-ring' : 'chart-share-plot'">
+      <DashboardPlot class="chart-share-engine" :options="options" :highlight="activeHit" @inspect="inspect" @select="select"/>
+      <strong v-if="ring && activeSlice" class="chart-share-center chart-number" aria-hidden="true">{{percentage.format(activeSlice.share)}}</strong>
+    </div>
     <div class="chart-share-annotation">
       <div v-if="ring" class="chart-share-total">
         <strong class="chart-number">{{number.format(total)}}</strong>
         <span>{{totalLabel}}</span>
       </div>
-      <ul class="chart-share-legend">
+      <ul class="chart-share-legend" :aria-label="title">
         <li v-for="item in slices" :key="item.name">
           <component :is="interactive ? 'button' : 'div'" :type="interactive ? 'button' : undefined" :tabindex="interactive ? undefined : 0"
             class="chart-share-row" :class="{'is-active':active===item.name,'chart-share-focal':item.name===accent}"

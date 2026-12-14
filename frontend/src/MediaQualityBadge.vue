@@ -12,7 +12,7 @@ function onImageError(event:Event) {
 </script>
 
 <template>
- <span class="media-quality-chip" :class="{'media-quality-low':label==='LC','fr-badge-host':showImage}"
+ <span class="media-quality-chip" :class="{'media-quality-low':label==='LC','quality-mixed':label==='MIXED','fr-badge-host':showImage}"
    :data-asset-missing="image && !showImage ? '' : undefined">
   <img v-if="showImage" :key="image" class="fr-badge-image" :src="image" :alt="label" @error="onImageError">
   <span v-else>{{label}}</span>

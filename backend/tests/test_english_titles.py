@@ -57,7 +57,8 @@ def test_namespace_and_negative_cache(library, monkeypatch):
     monkeypatch.setattr(english_titles, "_fetch_batch", lambda batch: calls.append(batch) or [(None, None, False)])
     with library.begin() as db:
         db.execute(text("UPDATE movies SET imdb_id=NULL WHERE id=1"))
-        db.execute(text("INSERT INTO wikidata_title_cache VALUES ('movie::42','Film',0,NULL,'')"))
+        db.execute(text("""INSERT INTO wikidata_title_cache(lookup_key,title,original_english,russian_title)
+            VALUES ('movie::42','Film',0,'')"""))
     pending = english_titles.begin_refresh()
     assert len(pending) == 1
     english_titles.refresh(pending)
@@ -71,6 +72,7 @@ def test_namespace_and_negative_cache(library, monkeypatch):
 def test_upgrades_old_cache_and_checks_russian_only_once(library, monkeypatch):
     with library.begin() as db:
         db.exec_driver_sql("ALTER TABLE wikidata_title_cache DROP COLUMN russian_title")
+        db.exec_driver_sql("ALTER TABLE wikidata_title_cache DROP COLUMN english_retry_after")
         db.execute(text("INSERT INTO wikidata_title_cache VALUES ('movie:tt1234:42','English name',0,NULL)"))
         db.execute(text("UPDATE movies SET title='English name' WHERE id=1"))
         english_titles.setup(db)
@@ -120,3 +122,24 @@ def test_ambiguous_matches_and_english_title_priority():
     assert english_titles._match([row("Q1", title="A"), row("Q1", title="B")]) == (None, None, False)
     multilingual = row("Q1", original_language="http://www.wikidata.org/entity/Q150")
     assert english_titles._match([good, multilingual]) == ("English title", None, False)
+    assert english_titles._match([
+        row("Q1", title="A", label="English label"), row("Q1", title="B", label="English label"),
+    ]) == ("English label", None, False)
+
+
+def test_localized_movie_uses_kodi_original_when_english_lookup_is_incomplete(library, monkeypatch):
+    with library.begin() as db:
+        db.execute(text("""UPDATE movies SET title='Человек-паук: Новый день',
+            original_title='Spider-Man: Brand New Day' WHERE id=1"""))
+        db.execute(text("""INSERT INTO wikidata_title_cache(lookup_key,original_english,russian_title)
+            VALUES ('movie:tt1234:42',0,'Русское название')"""))
+    result = english_titles.read("movie", 1)
+    assert result["title"] == "Spider-Man: Brand New Day"
+    assert result["source"] == "kodi"
+    assert not result["primary_is_english"]
+    assert "movie:tt1234:42" in {key for key, *_ in english_titles._pending()}
+
+    monkeypatch.setattr(english_titles, "_fetch_batch", lambda batch: [(None, None, False) for _ in batch])
+    english_titles.refresh(english_titles.begin_refresh())
+    assert english_titles.read("movie", 1)["russian_title"] == "Русское название"
+    assert not english_titles._pending()

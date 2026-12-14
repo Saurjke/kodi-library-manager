@@ -316,7 +316,7 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .season-dubbing-chip{cursor:help}
 .season-dubbing-chips-editable{height:auto;min-height:30px;flex-wrap:wrap;overflow:visible}
 .season-dubbing-chips-editable span.season-dubbing-chip{cursor:default}
-.klm-floating-popover{position:fixed;z-index:var(--layer-tooltip);max-width:320px;min-width:110px;white-space:normal;overflow-wrap:anywhere;line-height:1.5;padding:11px 13px;border-radius:10px;border:1px solid var(--palette-line-88);background:var(--palette-surface-106);color:var(--palette-ink-121);box-shadow:var(--shadow-lg);font-size:12px;pointer-events:none}
+.klm-floating-popover{position:fixed;z-index:var(--layer-tooltip);max-width:320px;white-space:normal;overflow-wrap:anywhere;pointer-events:none}
 .genre-cell-text{width:100%;min-width:0;max-width:100%;cursor:help;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--palette-ink-11)}
 .genre-cell-text span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .genre-cell-text:hover{color:var(--palette-ink-122)}
@@ -353,6 +353,8 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .dark-select-portal button{height:auto!important;min-height:35px!important;line-height:1.4;white-space:normal;text-align:left}
 
 /* v0.19.7 — timeline, collection hero, season pager geometry */
+.app>aside button.settings-trigger {background:transparent;font-size:14px;text-align:left;width:100%;cursor:pointer}
+.app>aside button.settings-trigger:hover {background:var(--secondary-action-hover-fill)}
 .sidebar-footer{margin-top:auto;padding-top:22px;border-top:1px solid var(--palette-line-90);display:grid;gap:11px}
 .sidebar-footer .version{margin:0;padding-left:12px;font-size:11px;color:var(--palette-ink-125)}
 .changelog-nav{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:10px;border:1px solid transparent;text-decoration:none;color:var(--palette-ink-126);font-weight:600;transition:background var(--motion-interactive),border-color var(--motion-interactive),color var(--motion-interactive)}
@@ -439,9 +441,9 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 /* A fixed overlay escapes table header clipping, scroll containers and sticky filters. */
 .season-count-heading .season-count-tooltip{position:fixed!important;z-index:var(--layer-tooltip)!important;top:84px!important;bottom:auto!important;left:auto!important;transform:none!important;pointer-events:none}
 .changelog-changes{display:grid;gap:12px}.changelog-change{display:flex;align-items:flex-start;gap:12px;color:var(--palette-ink-134);line-height:1.6;font-size:14px}.change-type{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:88px;border-radius:999px;border:1px solid transparent;padding:3px 9px;font-size:11px;font-weight:700;line-height:1.5}.change-new{background:var(--palette-surface-131);border-color:var(--palette-line-106);color:var(--palette-ink-148)}.change-fix{background:var(--palette-surface-132);border-color:var(--palette-line-107);color:var(--palette-ink-149)}.change-improve{background:var(--palette-surface-133);border-color:var(--palette-line-108);color:var(--palette-ink-150)}.change-change{background:var(--palette-surface-134);border-color:var(--palette-line-109);color:var(--palette-ink-151)}
-.release-backdrop{position:fixed;inset:0;z-index:var(--layer-modal);display:grid;place-items:center;padding:20px;background:var(--palette-surface-135);backdrop-filter:blur(var(--overlay-blur))}.release-dialog{position:relative;width:min(640px,100%);max-height:min(85vh,780px);overflow-y:auto;background:linear-gradient(145deg,var(--palette-surface-136),var(--palette-surface-137));border:1px solid var(--palette-line-110);border-radius:18px;box-shadow:var(--shadow-modal);padding:30px}.release-close{border:0;background:transparent;color:var(--palette-ink-152);font-size:27px;cursor:pointer}.release-eyebrow{display:flex;align-items:center;gap:9px;margin-block-end:12px;color:var(--palette-ink-153);font-size:11px;font-weight:800;letter-spacing:.13em}.release-dot{height:9px;width:9px;border-radius:50%;background:var(--palette-surface-138);box-shadow:var(--glow-release-marker)}.release-dialog-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin-block-end:12px}
-.release-dialog-heading h2{font-size:22px;line-height:1.25;margin:0;overflow-wrap:anywhere}.release-dialog p{color:var(--palette-ink-153);margin:0 0 19px}.release-notes{display:grid;gap:14px}.release-notes>div{display:flex;align-items:flex-start;gap:11px;font-size:14px;line-height:1.55}.release-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:25px}.release-actions button{padding:11px 17px;border-radius:10px}.release-fade-enter-active,.release-fade-leave-active{transition:opacity .25s ease}.release-fade-enter-from,.release-fade-leave-to{opacity:0}
-@media(max-width:800px){.quality-command-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.replacement-list{grid-template-columns:1fr}.changelog-change{flex-direction:column;gap:5px}.release-dialog{padding:22px}}
+.release-backdrop{position:fixed;inset:0;z-index:var(--layer-modal);display:grid;place-items:center;padding:20px;background:var(--palette-surface-135);backdrop-filter:blur(var(--overlay-blur))}.release-dialog{position:relative;width:min(640px,100%);background:linear-gradient(145deg,var(--palette-surface-136),var(--palette-surface-137));border:1px solid var(--palette-line-110);border-radius:18px;box-shadow:var(--shadow-modal)}.release-close{border:0;background:transparent;color:var(--palette-ink-152);font-size:27px;cursor:pointer}.release-eyebrow{display:flex;align-items:center;gap:9px;margin-block-end:12px;color:var(--palette-ink-153);font-size:11px;font-weight:800;letter-spacing:.13em}.release-dot{height:9px;width:9px;border-radius:50%;background:var(--palette-surface-138);box-shadow:var(--glow-release-marker)}
+.release-dialog-heading h2{font-size:21px;line-height:1.25;margin:0;overflow-wrap:anywhere}.release-dialog p{color:var(--palette-ink-153);margin:0 0 19px}.release-notes{display:grid;gap:14px}.release-notes>div{display:flex;align-items:flex-start;gap:11px;font-size:14px;line-height:1.55}.release-fade-enter-active,.release-fade-leave-active{transition:opacity .25s ease}.release-fade-enter-from,.release-fade-leave-to{opacity:0}
+@media(max-width:800px){.quality-command-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.replacement-list{grid-template-columns:1fr}.changelog-change{flex-direction:column;gap:5px}}
 @media(prefers-reduced-motion:reduce){.release-fade-enter-active,.release-fade-leave-active{transition:none}}
 
 /* v0.20.1 — consistent secondary actions, title popovers, dashboard interactions */
@@ -473,10 +475,6 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .replacement-summary-item{cursor:pointer;transition:border-color var(--motion-interactive),box-shadow var(--motion-interactive)}
 .replacement-summary-item:hover{box-shadow:var(--ring-selection)}
 .replacement-summary-item.chosen{border-color:var(--palette-line-124);box-shadow:var(--ring-selection)}
-.audio-overflow{display:inline-flex;position:relative;color:var(--palette-ink-166);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px;cursor:help;font-size:12px;margin-top:8px}
-.audio-overflow-popover{display:none;position:absolute;left:0;top:calc(100% + 8px);z-index:2000;width:290px;max-height:300px;overflow:auto;background:var(--palette-surface-151);border:1px solid var(--palette-line-125);box-shadow:var(--shadow-lg);border-radius:12px;padding:14px;color:var(--palette-ink-167);text-decoration:none}
-.audio-overflow:hover .audio-overflow-popover,.audio-overflow:focus .audio-overflow-popover{display:block}
-.audio-overflow-popover b{display:block;margin-bottom:8px}.audio-overflow-popover div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--palette-line-126)}
 .table-sort-control,.table-filter-trigger{border:0;background:transparent;color:var(--palette-ink-168);font-size:15px;cursor:pointer;padding:4px 6px;border-radius:6px}.table-sort-control:hover,.table-filter-trigger:hover{background:var(--palette-surface-152)}
 .table-filter-popover{position:relative;display:inline-block}.table-filter-panel{display:none;position:absolute;z-index:3000;top:100%;left:0;width:240px;background:var(--palette-surface-151);border:1px solid var(--palette-line-125);padding:12px;border-radius:12px;box-shadow:var(--shadow-lg)}.table-filter-popover:focus-within .table-filter-panel,.table-filter-popover:hover .table-filter-panel{display:grid;gap:10px}
 .nav-dash{font-size:27px}.nav-collections,.nav-catalog,.nav-series{font-size:22px}
@@ -555,11 +553,6 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 @media(prefers-reduced-motion:reduce){.detail-swap{animation:none}}
 .poster-dubbing{position:absolute;bottom:8px;right:8px;z-index:2;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:26px;padding:0 8px;border-radius:8px;background:var(--palette-surface-165);border:1px solid var(--palette-line-137);color:var(--palette-ink-182);font-size:11px;font-weight:800;box-shadow:var(--shadow-sm)}
 .poster-dubbing .klm-icon{flex-shrink:0}
-.audio-overflow{position:relative;display:inline-flex;flex-direction:column;align-items:flex-start;cursor:default;max-width:100%;text-decoration:none}
-.audio-overflow-trigger{border:0;background:transparent;color:var(--palette-ink-166);text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px;font:inherit;font-size:12px;display:inline-flex;gap:6px;align-items:center;padding:5px 0;cursor:pointer}
-.audio-overflow-trigger:hover,.audio-overflow-trigger:focus-visible{color:var(--palette-ink-183);outline-offset:3px}
-.audio-overflow-popover{display:block;top:100%;left:0;max-width:min(370px,calc(100vw - 70px));width:340px;max-height:320px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--palette-ink-184) var(--palette-surface-151);cursor:auto;pointer-events:auto;z-index:7000}
-.audio-overflow-popover div{gap:14px}
 .dash-genre-action{display:block;width:100%;padding:8px 0;text-align:left;background:transparent;border:0;color:inherit;font:inherit;border-radius:7px}
 .dash-genre-action:hover,.dash-genre-action:focus-visible{background:var(--palette-surface-166);outline:0}
 .dash-quicklook{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:16px 0}
@@ -577,12 +570,10 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .dash-quicklook-codecs span{font-size:11px;font-weight:700;border:1px solid var(--bar-color);color:var(--palette-ink-189);padding:4px 7px;border-radius:7px}
 @media(max-width:900px){.dash-quicklook{grid-template-columns:1fr}}
 /* Hover preview remains available; click pins the same scrollable panel. */
-.audio-overflow .audio-overflow-popover{display:none}
-.audio-overflow:hover .audio-overflow-popover,.audio-overflow:focus-within .audio-overflow-popover,.audio-overflow.audio-overflow-open .audio-overflow-popover{display:block}
 
 /* v1.0.3 — charts, unobtrusive focus, compact collection columns, table return */
 /* Keyboard focus stays visible; mouse clicks must not leave native rectangular focus outlines. */
-.dash-quicklook-card button,.audio-overflow-trigger{appearance:none;-webkit-appearance:none}
+.dash-quicklook-card button{appearance:none;-webkit-appearance:none}
 .collections-table tbody tr:hover td.name{color:var(--palette-ink-12)}
 .catalog-table-reveal{animation:catalog-table-enter .4s cubic-bezier(.2,.7,.25,1) both}
 @keyframes catalog-table-enter{from{opacity:0;transform:translateY(11px);filter:blur(2px)}to{opacity:1;transform:translateY(0);filter:blur(0)}}
@@ -622,8 +613,8 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 /* v1.0.4 — scroll-triggered reveal; image loading remains native and independent. */
 .reveal-ready{opacity:0;transform:translate3d(0,18px,0);filter:blur(4px)}
 .reveal-ready.reveal-visible{opacity:1;transform:translate3d(0,0,0);filter:blur(0);transition:opacity .55s cubic-bezier(.2,.7,.2,1),transform .55s cubic-bezier(.2,.7,.2,1),filter .55s ease}
-.wall article.reveal-ready{animation:none}
-.wall article.reveal-ready.reveal-visible:hover{transform:translateY(var(--wall-lift))}
+.wall article.reveal-ready{animation:none;transform:translateY(26px)}
+.wall article.reveal-ready.reveal-visible{transform:none}
 .klm-path-popover{position:relative;cursor:help}
 .klm-path-tooltip{position:absolute;bottom:calc(100% + 7px);left:12px;background:var(--palette-surface-183);color:var(--palette-ink-202);border:1px solid var(--palette-line-146);border-radius:9px;box-shadow:var(--shadow-lg);padding:10px 13px;font-size:12px;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s;z-index:60}
 .klm-path-popover:hover .klm-path-tooltip,.klm-path-popover:focus-visible .klm-path-tooltip{opacity:1;visibility:visible}
@@ -634,7 +625,7 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 /* No expensive blur/filter; avoid transform competing with poster hover animations. */
 .reveal-ready{opacity:0;transform:translate3d(0,26px,0);filter:none!important}
 .reveal-ready.reveal-visible{opacity:1;transform:translate3d(0,0,0);filter:none!important;transition:opacity .86s cubic-bezier(.22,1,.36,1),transform .86s cubic-bezier(.22,1,.36,1);transition-delay:var(--reveal-delay,0ms)}
-.wall article.reveal-ready.reveal-visible:hover{transform:translate3d(0,var(--wall-lift),0);transition-delay:0ms}
+.wall article.reveal-ready.reveal-visible:hover{transform:translateY(var(--wall-lift));transition-delay:0ms}
 @media(max-width:1380px){.rating-analytics{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}}
 @media(max-width:800px){.rating-analytics{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.reveal-ready,.reveal-ready.reveal-visible{opacity:1!important;transform:none!important;transition:none!important}}
@@ -652,15 +643,15 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .tech.sdr{background:var(--palette-surface-185);border-color:var(--palette-line-151);color:var(--palette-ink-205)}
 /* Poster image skeleton occupies its final size; no layout shifts while lazy loading. */
 .klm-poster-image{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;background:var(--poster-surface)}
-.klm-poster-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transform:scale(1.035);transition:opacity .65s ease,transform .85s cubic-bezier(.22,1,.36,1)}
-.klm-poster-image.klm-poster-loaded img{opacity:1;transform:scale(1)}
+.klm-poster-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .65s ease}
+.klm-poster-image.klm-poster-loaded img{opacity:1}
 .klm-poster-loader{display:grid;place-items:center;position:relative;width:52px;height:52px;color:var(--poster-ink);animation:klm-poster-breathe 1.6s ease-in-out infinite}
 .klm-poster-loader-ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--poster-ring);border-top-color:var(--poster-progress);animation:klm-poster-spin 1.3s linear infinite}
 .klm-poster-fallback{color:var(--poster-ink)}
 @keyframes klm-poster-spin{to{transform:rotate(360deg)}}
 @keyframes klm-poster-breathe{50%{transform:scale(1.06)}}
 /* Tooltip is teleported to body and follows the mouse, rather than the description. */
-.klm-path-cursor-tip{position:fixed;z-index:var(--layer-tooltip);pointer-events:none;transform:translateY(-100%);max-width:min(340px,calc(100vw - 24px));padding:9px 12px;border-radius:9px;border:1px solid var(--palette-line-146);background:var(--palette-surface-183);color:var(--palette-ink-202);box-shadow:var(--shadow-lg);font-size:12px;line-height:1.4;white-space:normal}
+.klm-path-cursor-tip{position:fixed;z-index:var(--layer-tooltip);pointer-events:none;transform:translateY(-100%);max-width:min(340px,calc(100vw - 24px));white-space:normal}
 .klm-path-popover .klm-path-tooltip{display:none!important}
 /* Actor cards use the same 860ms compositor-friendly reveal as WALL posters. */
 .cast-card.reveal-ready.reveal-visible{transition:opacity .86s cubic-bezier(.22,1,.36,1),transform .86s cubic-bezier(.22,1,.36,1);transition-delay:var(--reveal-delay,0ms)}
@@ -695,11 +686,6 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 }
 
 /* v1.0.9 — Dashboard interactions, fixed popovers, and bar-only focus */
-.klm-audio-popover-fixed{display:block!important;position:fixed!important;z-index:var(--layer-popover)!important;top:auto;left:auto;width:min(340px,calc(100vw - 24px));max-height:min(320px,calc(100vh - 24px));overflow-y:auto;overscroll-behavior:contain;pointer-events:auto;cursor:auto}
-.klm-audio-popover-fixed>div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--palette-line-126);padding:5px 0}
-.klm-audio-portal{display:inline-flex;position:relative;z-index:auto}
-.klm-audio-portal .audio-overflow-trigger{box-shadow:none!important;border:0!important;text-decoration:none}
-.klm-audio-portal .audio-overflow-trigger:hover{color:var(--palette-ink-209);text-decoration:underline;text-decoration-style:dotted}
 
 /* v1.0.10 — responsive three-column balance: make the calendar wider without
    changing the 16px heatmap cells. Avoid stale 1.0.6 grid proportions. */
@@ -842,7 +828,7 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .klm-wall-title{display:block;max-width:100%;min-width:0;outline:none!important;box-shadow:none!important}
 .klm-wall-title .wall-title{display:-webkit-box;max-width:100%;min-height:2.8em;max-height:2.8em;overflow:hidden;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical}
 .klm-wall-title[tabindex="0"]{cursor:help}
-.klm-wall-title-tip{position:fixed;z-index:var(--layer-tooltip);pointer-events:none;max-width:min(310px,80vw);padding:10px 13px;border-radius:9px;border:1px solid var(--palette-line-24);background:var(--palette-surface-48);color:var(--palette-white);font-size:13px;line-height:1.45;box-shadow:var(--shadow-lg);transform:translateY(-100%);white-space:normal}
+.klm-wall-title-tip{position:fixed;z-index:var(--layer-tooltip);pointer-events:none;max-width:min(310px,80vw);transform:translateY(-100%);white-space:normal;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.klm-sync-spinner,.klm-sync-progress>span{animation:none}}
 
 /* v1.1.1: synchronization status left, action right, without layout jumps */
@@ -899,8 +885,8 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .metric-card{--metric-accent:var(--palette-accent-03);position:relative;overflow:hidden;gap:10px;padding:17px 19px 15px 22px;min-height:115px;align-content:space-between}
 .metric-card::before,.dash-quicklook-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,var(--metric-accent),color-mix(in srgb,var(--metric-accent) 52%,transparent));border-radius:14px 0 0 14px}
 .metric-accent-1{--metric-accent:var(--palette-accent-04)}.metric-accent-2{--metric-accent:var(--palette-accent-05)}.metric-accent-3{--metric-accent:var(--palette-accent-06)}.metric-accent-4{--metric-accent:var(--palette-accent-07)}.metric-accent-5{--metric-accent:var(--palette-accent-08)}.metric-accent-6{--metric-accent:var(--palette-accent-09)}.metric-accent-7{--metric-accent:var(--palette-accent-10)}
-.metric-card-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
-.metric-card-top strong{font-size:29px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+.metric-card-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.metric-card-top strong{margin-inline-start:auto;font-size:29px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
 .metric-card>small{display:block;line-height:1.3;margin:0}
 .metric-card .metric-icon{
   flex:none;
@@ -921,6 +907,7 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .collection-detail-count-note{color:var(--palette-ink-223);font-size:12px}
 @media(prefers-reduced-motion:reduce){.collection-hero-backdrop,.klm-sync-control .klm-sync-button{transition:none}}
 @media(max-width:650px){.metric-card{min-height:105px;padding:14px 13px 13px 17px}.metric-card-top strong{font-size:23px}.dash-quicklook-symbol{opacity:.15}}
+@media(max-width:420px){.metric-card{padding-inline:14px 11px}.metric-card-top strong{font-size:20px}}
 
 .collection-open .collection-hero>.collection-hero-poster,.collection-open .collection-hero>div:not(.collection-hero-backdrop){position:relative;z-index:1}
 
@@ -1094,8 +1081,8 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
   align-self: flex-start;
 }
 
-.media-cover {--media-meta-badge-height:24px}
-.media-cover:has(.media-technical-meta .fr-badge-host) {--media-meta-badge-height:28px}
+.media-cover, .edition-card, .season-pager {--media-meta-badge-height:24px}
+.media-cover:has(.media-technical-meta .fr-badge-host), .edition-card:has(.fr-badge-host), .season-pager:has(.fr-badge-host) {--media-meta-badge-height:28px}
 .media-cover .media-head { max-width: none; width: 100%; min-width: 0; }
 .media-cover .media-meta {
   display: flex;
@@ -1114,21 +1101,21 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
   align-items: center;
   gap: 6px;
 }
-.media-cover .media-meta .media-quality-chip {
+:is(.media-cover,.edition-card,.season-pager) .media-meta .media-quality-chip {
   display:inline-flex;align-items:center;
   height:var(--media-meta-badge-height);min-height:var(--media-meta-badge-height);padding-block:0;
 }
-.media-cover .media-meta .media-quality-chip.fr-badge-host {
+:is(.media-cover,.edition-card,.season-pager) .media-meta .media-quality-chip.fr-badge-host {
   min-width: 0;
   flex-shrink: 0;
 }
-.media-cover .media-meta .fr-badge-image {
+:is(.media-cover,.edition-card,.season-pager) .media-meta .fr-badge-image {
   height:var(--media-meta-badge-height);
   max-height:var(--media-meta-badge-height);
   max-width: none;
   width: auto;
 }
-.media-cover .media-meta:has(.fr-badge-host) .media-quality-chip:not(.fr-badge-host) {
+:is(.media-cover,.edition-card,.season-pager) .media-meta:has(.fr-badge-host) .media-quality-chip:not(.fr-badge-host) {
   height:var(--media-meta-badge-height);min-height:var(--media-meta-badge-height);
 }
 @media (max-width: 1050px) {
@@ -1398,13 +1385,7 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .changelog-show-all .klm-icon.is-open{transform:rotate(180deg)}
 
 /* v1.5.0: compact year and independent collection-detail wall sizing. */
-/* Catalog popovers require visible overflow. Collection tables can scroll horizontally. */
-.catalog .collections-table-wrap{
-  min-width:0;
-  max-width:100%;
-  overflow:auto !important;
-  scrollbar-width:thin;
-}
+/* The movie table inside a collection keeps horizontal scrolling on narrow screens. */
 .catalog .collection-movies-table-wrap{
   min-width:0;
   max-width:100%;
@@ -1489,12 +1470,12 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 :root[data-theme="light"] input::placeholder,:root[data-theme="light"] textarea::placeholder{color:var(--palette-ink-260)}
 :root[data-theme="light"] select{color-scheme:light;scrollbar-color:var(--palette-ink-261) var(--palette-ink-12)}
 :root[data-theme="light"] select option{background:var(--palette-white);color:var(--ink-light)}
-:root[data-theme="light"] button:not(.primary):not(.chosen):not(.danger-icon):not(.dubbing-wall-style):not(:where(.dashboard-action,.catalog-search-clear,.media-tabs > button,.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.theme-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-series-toggle)),:root[data-theme="light"] .chip:not(.chosen),:root[data-theme="light"] .toolbar button:not(.chosen):not(:where(.view-switch > button,.size-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-series-toggle)),:root[data-theme="light"] .pagination button{background:var(--palette-surface-232);border-color:var(--palette-line-193);color:var(--palette-ink-262)}
+:root[data-theme="light"] button:not(.primary):not(.chosen):not(.danger-icon):not(.dubbing-wall-style):not(:where(.dashboard-action,.catalog-search-clear,.media-tabs > button,.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.theme-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-overflow-trigger,.chart-overflow-row)),:root[data-theme="light"] .chip:not(.chosen),:root[data-theme="light"] .toolbar button:not(.chosen):not(:where(.view-switch > button,.size-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-overflow-trigger,.chart-overflow-row)),:root[data-theme="light"] .pagination button{background:var(--palette-surface-232);border-color:var(--palette-line-193);color:var(--palette-ink-262)}
 :root[data-theme="light"] .theme-switch button:not(.chosen),
 :root[data-theme="light"] :is(.view-switch,.size-switch) > button:not(.chosen){background:transparent;border:0;color:var(--palette-ink-263)}
 :root[data-theme="light"] button.chosen,:root[data-theme="light"] .chip.chosen,:root[data-theme="light"] .view-switch button.chosen,:root[data-theme="light"] .size-switch button.chosen{background:var(--action-accent);color:var(--palette-white);border-color:var(--action-accent)}
 :root[data-theme="light"] button:not(:disabled):hover{filter:none}
-:root[data-theme="light"] button:not(.chosen):not(.primary):not(.dubbing-wall-style):not(:where(.dashboard-action,.catalog-search-clear,.media-tabs > button,.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.theme-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-series-toggle)):hover,:root[data-theme="light"] .chip:not(.chosen):hover{background:var(--palette-surface-233);color:var(--palette-ink-264);border-color:var(--palette-line-194)}
+:root[data-theme="light"] button:not(.chosen):not(.primary):not(.dubbing-wall-style):not(:where(.dashboard-action,.catalog-search-clear,.media-tabs > button,.dubbing-add-button,.dubbing-row-action,.dubbing-confirm-action,.view-switch > button,.size-switch > button,.theme-switch > button,.rating-bin,.hdr-share-row,.chart-bar-row,.chart-share-row,.chart-column,.chart-year-cell,.chart-overflow-trigger,.chart-overflow-row)):hover,:root[data-theme="light"] .chip:not(.chosen):hover{background:var(--palette-surface-233);color:var(--palette-ink-264);border-color:var(--palette-line-194)}
 :root[data-theme="light"] .table-wrap,:root[data-theme="light"] .catalog-table,:root[data-theme="light"] .collections-table{background:var(--palette-white);color:var(--palette-ink-265)}
 :root[data-theme="light"] th,:root[data-theme="light"] .catalog-table th,:root[data-theme="light"] .dubbing-table th{background:var(--palette-surface-235);color:var(--palette-ink-266);border-color:var(--palette-line-195)}
 :root[data-theme="light"] td,:root[data-theme="light"] .catalog-table td,:root[data-theme="light"] .dubbing-table td{color:var(--palette-ink-267);border-color:var(--palette-line-196)}
@@ -1660,7 +1641,6 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 :root[data-theme="light"] .season-segment{background:var(--palette-white);color:var(--palette-ink-325);border-color:var(--palette-ink-233)}
 :root[data-theme="light"] .season-segment-button:not(.chosen){background:transparent;color:var(--palette-ink-326)}
 :root[data-theme="light"] .season-segment-button.chosen{background:var(--palette-surface-225)!important;color:var(--palette-white)!important}
-:root[data-theme="light"] .audio-overflow-popover{background:var(--palette-white);color:var(--palette-ink-327);border-color:var(--palette-line-226)}
 /* Actor placeholders should belong to the light canvas. */
 :root[data-theme="light"] .cast-avatar,
 :root[data-theme="light"] .cast-card .poster-fallback,
@@ -1675,13 +1655,41 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 .changelog-version-action:hover{filter:brightness(1.13);transform:translateY(-1px);box-shadow:var(--shadow-sm)}
 /* Release dialog must be self-contained: never inherit global light h2/strong or button colors. */
 .release-dialog{
-  --dialog-padding:30px;
-  padding:var(--dialog-padding);
+  --dialog-padding:24px;
+  --dialog-space:20px;
+  max-height:min(780px,calc(100dvh - 40px));
+  padding:0;
+  overflow:hidden;
   color:var(--palette-ink-340);
   background:linear-gradient(145deg,var(--palette-surface-136),var(--palette-surface-137));
 }
-@media(max-width:800px){.release-dialog{--dialog-padding:22px}}
-.release-dialog-heading{margin-block-end:var(--dialog-padding)}
+/* Keep closed native dialogs hidden. The middle pane owns the scrolling. */
+.release-backdrop > .release-dialog, dialog.release-dialog[open] {
+  display:flex;
+  flex-direction:column;
+}
+.release-dialog-heading {
+  flex:none;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:12px;
+  padding:19px var(--dialog-padding);
+  border-bottom:1px solid var(--surface-border);
+}
+.dialog-body {
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  padding:var(--dialog-space) var(--dialog-padding);
+  overflow-wrap:anywhere;
+}
+.dialog-body > p:last-child {margin-bottom:0}
+.dialog-body:focus-visible {outline-offset:-3px}
+@media(max-width:480px) {
+  .release-notes > div {flex-direction:column;gap:6px}
+}
 .release-dialog h2,.release-dialog strong,.release-dialog .release-notes>div{color:var(--palette-ink-340)}
 .release-dialog .release-eyebrow,.release-dialog p{color:var(--palette-ink-341)}
 .release-dialog .release-close{
@@ -1693,7 +1701,8 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
   background:var(--palette-surface-75);box-shadow:none;filter:none;
 }
 .release-dialog:focus{outline:none}
-dialog.release-dialog{margin:auto;max-width:calc(100% - 2rem)}
+/* Anchor native modals to the viewport even when the document is scrolled. */
+dialog.release-dialog{position:fixed;inset:0;margin:auto;max-width:calc(100% - 2rem)}
 html:has(dialog[open], .release-backdrop) { overflow: hidden; }
 .release-backdrop .release-dialog { overscroll-behavior: contain; }
 dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-filter:blur(var(--overlay-blur))}
@@ -1705,9 +1714,8 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 .dubbing-movie-add { flex-wrap: wrap; }
 .dubbing-movie-add .dark-select { min-width: min(185px,100%); }
 .dubbing-dialog form > .error{margin-top:14px;}
-.dubbing-dialog .release-actions{justify-content:flex-end}
 .release-dialog.dubbing-dialog button.dubbing-confirm-action{
-  padding:10px 15px;border:1px solid var(--palette-line-44);border-radius:10px;
+  border:1px solid var(--palette-line-44);border-radius:10px;
   background:var(--palette-surface-60);color:var(--palette-ink-75);font-weight:650;cursor:pointer;
 }
 .release-dialog.dubbing-dialog button.dubbing-confirm-action:hover:not(:disabled){
@@ -1747,7 +1755,6 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 :root[data-theme="light"] .catalog-table .inline-dubbing-content,
 :root[data-theme="light"] .catalog-table .inline-dubbing-content .dubbing-seasons{background:var(--palette-white);color:var(--palette-ink-350)}
 :root[data-theme="light"] .klm-rating-icon{stroke:currentColor}
-:root[data-theme="light"] .audio-overflow-trigger{color:var(--palette-ink-351)}
 :root[data-theme="light"] .episode-row .quality-chip{background:var(--palette-surface-274);color:var(--palette-ink-352);border-color:var(--palette-line-239)}
 
 /* v1.5.7 — theme corrections after screenshot review.
@@ -1772,7 +1779,7 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 :root[data-theme="light"] .media-cover .media-file-path {color:var(--palette-ink-336);}
 :root[data-theme="light"] :is(.media-cover,.collection-hero) .detail-kind{color:var(--palette-ink-353);}
 :root[data-theme="light"] .media-cover .genre-tags span {background:var(--palette-surface-281);color:var(--palette-ink-354);border-color:var(--palette-line-241);}
-:root[data-theme="light"] .media-cover .media-quality-chip:not(.fr-badge-host) {
+:root[data-theme="light"] :is(.media-cover,.edition-card,.season-pager) .media-quality-chip:not(.fr-badge-host) {
   background:var(--palette-surface-237);color:var(--palette-ink-270);border-color:var(--palette-line-198);
 }
 :root[data-theme="light"] .media-content,
@@ -1818,8 +1825,6 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 :root[data-theme="light"] .app>aside .icons-credit{color:var(--palette-ink-357);}
 
 /* Light popup surfaces (cursor portal, fixed audio portal, titles, seasons). */
-:root[data-theme="light"] .klm-genre-cursor-tooltip,
-:root[data-theme="light"] .klm-audio-popover-fixed,
 :root[data-theme="light"] .genre-column-tooltip,
 :root[data-theme="light"] .genre-more-tooltip,
 :root[data-theme="light"] .season-heading-popover,
@@ -1828,7 +1833,6 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
   background:var(--palette-white)!important; color:var(--palette-ink-358)!important;
   border-color:var(--palette-line-243)!important; box-shadow:var(--shadow-lg)!important;
 }
-:root[data-theme="light"] .klm-audio-popover-fixed>div{border-color:var(--palette-line-244);}
 
 /* Light theme: season and audio labels do not inherit navy backgrounds. */
 :root[data-theme="light"] .episode-row .episode-dubbing-tag,
@@ -1886,30 +1890,16 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 }
 /* Every passive tooltip from a component is centered directly above the pointer. */
 .klm-cursor-tooltip{position:fixed;transform:translate(-50%,-100%);pointer-events:none;max-width:min(330px,calc(100vw - 24px));z-index:var(--layer-tooltip)}
-.klm-dubbing-chip-tooltip{min-width:0}
 .klm-title-tooltip.klm-cursor-tooltip{max-width:min(370px,calc(100vw - 24px))}
 .klm-wall-title-tip{transform:translate(-50%,-100%)}
 /* The S/M/XL and WALL/TABLE tips also follow pointer motion (no DOM updates). */
 /* Keyboard users still get a tooltip next to the focused control. */
 /* Popover colors are applied to all teleported tooltips, not only genre cells. */
-:root[data-theme="light"] :is(.klm-floating-popover,.klm-title-tooltip,
- .klm-wall-title-tip,
- .release-heatmap-floating-tooltip,.klm-genre-cursor-tip,.klm-path-cursor-tip,
- .season-count-tooltip,.genre-column-tooltip,.klm-audio-popover-fixed){
+:root[data-theme="light"] :is(
+ .release-heatmap-floating-tooltip,.klm-genre-cursor-tip,
+ .season-count-tooltip,.genre-column-tooltip){
  background:var(--palette-white);color:var(--ink-light);border-color:var(--palette-line-257);
  box-shadow:var(--shadow-lg);
-}
-:root[data-theme="light"] .klm-audio-popover-fixed>div{border-color:var(--palette-line-244)}
-/* These are disclosure LINKS, not filled pill buttons (all three dashboard panels). */
-:root[data-theme="light"] .dashboard .audio-overflow-trigger,
-:root[data-theme="light"] .dashboard .audio-overflow-trigger:hover,
-:root[data-theme="light"] .dashboard .audio-overflow-trigger:focus-visible{
- background:transparent!important;border:0!important;border-radius:0;
- color:var(--ink-light)!important;box-shadow:none!important;padding:5px 0!important;
-}
-:root[data-theme="light"] .dashboard .audio-overflow-trigger:hover,
-:root[data-theme="light"] .dashboard .audio-overflow-trigger:focus-visible{
- color:var(--palette-ink-373)!important;text-decoration:underline;text-underline-offset:3px;
 }
 /* One ink tone for dark text across dashboard summaries, numbers, and labels. */
 :root[data-theme="light"] .dashboard{--klm-ink:var(--ink-light);--klm-light-text:var(--ink-light)}
@@ -1923,7 +1913,7 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
 :root[data-theme="light"] :is(.catalog,.dash-panel,.metric-card,.dash-quicklook-card,
  .changelog-card,.library-health,.replacement-section,.quality-command,
  .rating-chart-card,.media-detail,.changelog-details-body,.popover,
- .table-filter-panel,.klm-floating-popover,.dark-select-portal){
+ .table-filter-panel,.dark-select-portal){
  box-shadow:var(--shadow-md)!important;
 }
 :root[data-theme="light"] :is(.theme-switch button.chosen,.changelog-version-action,
@@ -2265,31 +2255,6 @@ dialog.release-dialog::backdrop{background:var(--palette-surface-135);backdrop-f
   .dashboard-toolbar{margin-inline-start:0;justify-content:flex-start}
 }
 .dashboard-toolbar .dashboard-action:active:not(:disabled){transform:translateY(1px);filter:brightness(.97)}
-.badge-style-dialog { width: min(540px,100%); }
-.badge-style-dialog .badge-style-preview {
-  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); justify-items:center; gap:8px;
-  min-height:60px; padding:12px; margin-block-end:16px;
-  border:1px solid var(--surface-border); border-radius:10px; background:var(--palette-surface-224);
-}
-:root[data-theme="light"] .badge-style-preview { background:var(--palette-surface-229); }
-:root[data-theme="light"] .badge-style-preview .media-quality-chip:not(.fr-badge-host) {
-  background:var(--palette-surface-237); color:var(--palette-ink-270); border-color:var(--palette-line-198);
-}
-.badge-style-preview .media-quality-chip { white-space:nowrap; }
-.badge-style-preview .media-quality-chip.fr-badge-host {
-  width:100%; min-width:0; min-height:28px; height:28px;
-}
-.badge-style-preview .media-quality-chip.fr-badge-host .fr-badge-image { width:100%; height:100%; max-width:none; }
-.badge-style-dialog .badge-style-fallback { display:none; font-size:12px; margin-block-end:12px; }
-.badge-style-preview:has([data-asset-missing]) + .badge-style-fallback { display:block; }
-.badge-style-dialog .dark-select { width:100%; }
-.badge-style-dialog .dark-select-trigger { min-height:40px; }
-.badge-style-dialog .release-actions { justify-content:flex-end; }
-.badge-style-dialog .release-actions > .primary { margin-inline-start:0; }
-@media (max-width:480px) {
-  .badge-style-dialog .badge-style-preview { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .badge-style-dialog .badge-style-preview .media-quality-chip:not(.fr-badge-host) { padding-inline:6px; }
-}
 .dub-file-label { margin-inline-start: .45rem; opacity: .8; }
 :root[data-theme] :is(.summary,.catalog,.collection-detail-page,.media-detail,
   .dash-panel,.metric-card,.klm-platform-card,.rating-chart-card,.release-heatmap-card,
@@ -2383,7 +2348,24 @@ html{scrollbar-gutter:stable}
 :root[data-theme="light"] .dashboard .dashboard-refresh-hint{color:var(--ink-light)}
 .dashboard-refresh-hint{flex:1 0 100%;text-align:end}
 @media(max-width:850px){.dashboard-refresh-hint{text-align:start}}
-.season-pager .episode-audio-count-chip{margin-inline-start:auto}
+.collection-sort {margin-block:0 15px}
+@media (max-width:850px) {
+  .season-pager:has(.season-pager-arrow) {gap:8px 6px}
+  .season-pager:has(.season-pager-arrow) .season-segment {order:-1;flex:1 1 100%}
+  .season-pager .season-pager-arrow {
+    width:40px!important;min-width:40px!important;height:40px!important;min-height:40px!important;
+  }
+  .season-summary {--season-spacing:8px}
+}
+.season-summary {display:flex;flex:none;align-items:center;margin-inline-start:auto;gap:var(--season-spacing,12px)}
+.season-summary dl + .season-quality {border-inline-start:1px solid var(--surface-border);padding-inline-start:var(--season-spacing,12px);margin:0}
+.media-cover .media-meta .media-quality-chip.quality-mixed {
+  background:var(--palette-surface-218);color:var(--palette-ink-243);border-color:var(--palette-line-179);
+}
+:root[data-theme="light"] .media-cover .media-quality-chip.quality-mixed:not(.fr-badge-host) {
+  background:var(--palette-surface-242);color:var(--palette-ink-275);border-color:var(--palette-line-203);
+}
+
 
 @media(min-width:851px) and (max-height:760px){
   .app>aside .brand{margin-bottom:12px;padding-bottom:12px}

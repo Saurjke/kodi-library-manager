@@ -114,7 +114,7 @@ docker compose up -d --build
 The backend targets Python 3.13. Its tests use temporary SQLite data. Run from `backend/`:
 
 ```sh
-python -m pip install -r requirements.txt pytest
+python -m pip install -r requirements.txt pytest httpx2
 KODI_DB_HOST=localhost KODI_DB_USER=test KODI_DB_PASSWORD=test SQLITE_DATABASE=:memory: python -m pytest -q
 ```
 

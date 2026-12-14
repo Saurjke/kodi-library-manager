@@ -1,7 +1,8 @@
 import json
-from collections import Counter
+from collections import Counter, defaultdict
+from itertools import batched
 from datetime import datetime, timezone
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from app.db.kodi import kodi_engine
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
@@ -24,29 +25,33 @@ def episode_runtime_seconds(value):
         return None
     return seconds if 0 < seconds < 1 << 63 else None
 
-def season_resolution_summary(rows):
-    """Return unique season qualities in Kodi order, without counters.
+def season_resolutions(rows):
+    """Use the recorded format closest to the mean episode height for each season."""
+    heights = {'4K': 2160, '1080p': 1080, '720p': 720}
+    seasons = defaultdict(Counter)
+    for season, quality in rows:
+        if season is not None and quality in (*heights, 'Другое'):
+            seasons[int(season)][quality] += 1
+    result = {}
+    for number, counts in seasons.items():
+        # Kodi also uses the catch-all for missing heights. Never treat those as zero.
+        counts.pop('Другое', None)
+        if not counts:
+            result[number] = 'Другое'
+            continue
+        mean = sum(heights[q] * n for q, n in counts.items()) / counts.total()
+        # Prefer the higher format on a tie, without inventing a format absent from the season.
+        result[number] = min(counts, key=lambda q: (abs(heights[q] - mean), -heights[q]))
+    return result
 
-    Each season contributes only its best-known quality. If several seasons use
-    the same quality, it is shown once. Specials do not affect the summary.
-    """
-    by_season = {}
-    rank = {'4K': 4, '1080p': 3, '720p': 2, 'Другое': 1}
-    for season, resolution in rows:
-        if season is None or resolution is None or not str(resolution).strip():
-            continue
-        sn = int(season)
-        if sn < 1:
-            continue
-        quality = str(resolution)
-        if rank.get(quality, 0) > rank.get(by_season.get(sn), 0):
-            by_season[sn] = quality
-    seen = []
-    for season_number in sorted(by_season):
-        quality = by_season[season_number]
-        if quality not in seen:
-            seen.append(quality)
-    return ' / '.join(seen)
+
+def summarize_seasons(qualities):
+    return ' / '.join(dict.fromkeys(qualities[n] for n in sorted(qualities) if n > 0))
+
+
+def season_resolution_summary(rows):
+    return summarize_seasons(season_resolutions(rows))
+
 
 def setup():
     with sqlite_engine.begin() as c:
@@ -54,6 +59,7 @@ def setup():
         c.execute(text('CREATE TABLE IF NOT EXISTS shows (id INTEGER PRIMARY KEY,title TEXT,year INTEGER,plot TEXT,genres TEXT,rating REAL,poster TEXT,fanart TEXT,seasons_count INTEGER,episodes_count INTEGER,resolution TEXT,audio_count INTEGER DEFAULT 0)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS seasons_local (id INTEGER PRIMARY KEY,show_id INTEGER,number INTEGER,name TEXT,plot TEXT,poster TEXT)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS episodes_local (id INTEGER PRIMARY KEY,show_id INTEGER,season_id INTEGER,season_number INTEGER,number INTEGER,title TEXT,plot TEXT,premiered TEXT,rating REAL,thumb TEXT,file_path TEXT,resolution TEXT,audio_count INTEGER DEFAULT 0)'))
+        c.execute(text('CREATE INDEX IF NOT EXISTS idx_episode_order ON episodes_local(show_id,season_number,number)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS audio_tracks (media_type TEXT,media_id INTEGER,track_index INTEGER,codec TEXT,channels INTEGER,language TEXT,source TEXT DEFAULT \'kodi\',title TEXT,PRIMARY KEY(media_type,media_id,track_index))'))
         c.execute(text("CREATE TABLE IF NOT EXISTS dubbings (id INTEGER PRIMARY KEY AUTOINCREMENT,media_type TEXT NOT NULL CHECK(media_type IN ('movie','episode')),media_id INTEGER NOT NULL,name TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"))
         c.execute(text('CREATE INDEX IF NOT EXISTS idx_dubbings_media ON dubbings(media_type,media_id)'))
@@ -71,10 +77,13 @@ def setup():
         if 'audio_count' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN audio_count INTEGER DEFAULT 0'))
         if 'set_id' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN set_id INTEGER'))
         if 'resume_seconds' not in cols:c.execute(text('ALTER TABLE movies ADD COLUMN resume_seconds REAL DEFAULT 0'))
-        for table,extra in [('movies',{'hdr_detail':'TEXT','age_rating':'TEXT','cast_json':'TEXT','original_title':'TEXT','open_matte':'INTEGER DEFAULT 0'}),('shows',{'age_rating':'TEXT','cast_json':'TEXT','video_codec':'TEXT','hdr':'TEXT','hdr_detail':'TEXT','imdb_id':'TEXT','tmdb_id':'TEXT','original_title':'TEXT','premiered':'TEXT'})]:
+        for table,extra in [('movies',{'kodi_file_id':'INTEGER','version_of':'INTEGER','edition_group':'INTEGER','version_name':'TEXT',
+                              'version_count':'INTEGER NOT NULL DEFAULT 1','hdr_detail':'TEXT','age_rating':'TEXT','cast_json':'TEXT','original_title':'TEXT','open_matte':'INTEGER DEFAULT 0'}),('shows',{'age_rating':'TEXT','cast_json':'TEXT','video_codec':'TEXT','hdr':'TEXT','hdr_detail':'TEXT','imdb_id':'TEXT','tmdb_id':'TEXT','original_title':'TEXT','premiered':'TEXT'})]:
             present={x[1] for x in c.execute(text(f'PRAGMA table_info({table})'))}
             for column,kind in extra.items():
                 if column not in present:c.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {kind}'))
+        c.execute(text('CREATE INDEX IF NOT EXISTS idx_movie_editions ON movies(edition_group)'))
+        c.execute(text('CREATE INDEX IF NOT EXISTS idx_movie_versions ON movies(version_of)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS collections_local (id INTEGER PRIMARY KEY,title TEXT,overview TEXT,poster TEXT,fanart TEXT)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS collection_expectations (collection_id INTEGER PRIMARY KEY, expected_count INTEGER NOT NULL CHECK(expected_count > 0))'))
         cols={x[1] for x in c.execute(text('PRAGMA table_info(shows)'))}
@@ -132,6 +141,13 @@ def read_extended_catalog():
     return collections, shows, seasons, episodes, tracks, cast_rows
 
 
+def write_batches(connection, sql, rows):
+    # Bound temporary memory on NAS systems. The caller owns the snapshot transaction.
+    statement = text(sql)
+    for batch in batched(rows, 500):
+        connection.execute(statement, list(batch))
+
+
 def write_extended_catalog(connection, snapshot):
     collections, shows, seasons, episodes, tracks, cast_rows = snapshot
     casts={}
@@ -140,38 +156,58 @@ def write_extended_catalog(connection, snapshot):
         if len(casts.setdefault(key,[]))<16:
             casts[key].append({'name':actor['name'],'role':actor['role'],'photo':actor['photo']})
     counts=Counter((x['media_type'],x['media_id']) for x in tracks)
-    epcount=Counter(e['show_id'] for e in episodes if int(e['season_number'] or 0)>0)
-    sncount={show_id:len({int(e['season_number']) for e in episodes if e['show_id']==show_id and int(e['season_number'] or 0)>0}) for show_id in {e['show_id'] for e in episodes}}
-    heights={}
-    show_codecs={}
-    show_hdr={}
-    for e in episodes:
-        if e.get('video_codec'):show_codecs.setdefault(e['show_id'],set()).add(e['video_codec'])
-        if e.get('hdr'):show_hdr.setdefault(e['show_id'],set()).add(e['hdr'])
-        if e['height']: heights[e['show_id']]=max(heights.get(e['show_id'],0),e['height'])
-    connection.execute(text('DELETE FROM shows'));connection.execute(text('DELETE FROM seasons_local'));connection.execute(text('DELETE FROM episodes_local'))
-    connection.execute(text('DELETE FROM collections_local'))
-    for (media_type,media_id),actors in casts.items():
-        if media_type=='movie':connection.execute(text('UPDATE movies SET cast_json=:cast WHERE id=:id'),{'cast':json.dumps(actors,ensure_ascii=False),'id':media_id})
-    for s in collections:
-        connection.execute(text('INSERT INTO collections_local(id,title,overview,poster,fanart) VALUES(:id,:title,:overview,:poster,:fanart)'),s)
-    # Keep manual ffprobe results for unchanged media IDs; Kodi tracks replace Kodi-only records.
+    episode_counts = Counter()
+    season_numbers = defaultdict(set)
+    heights = {}
+    show_codecs = defaultdict(set)
+    show_hdr = defaultdict(set)
+    for episode in episodes:
+        show_id = episode['show_id']
+        number = int(episode['season_number'] or 0)
+        if number > 0:
+            episode_counts[show_id] += 1
+            season_numbers[show_id].add(number)
+        if episode.get('video_codec'):
+            show_codecs[show_id].add(episode['video_codec'])
+        if episode.get('hdr'):
+            show_hdr[show_id].add(episode['hdr'])
+        if episode['height']:
+            heights[show_id] = max(heights.get(show_id, 0), episode['height'])
+
+    for table in ('shows','seasons_local','episodes_local','collections_local'):
+        connection.execute(text(f'DELETE FROM {table}'))
+    write_batches(connection, 'UPDATE movies SET cast_json=:cast WHERE id=:id', (
+        {'cast': json.dumps(actors, ensure_ascii=False), 'id': media_id}
+        for (kind, media_id), actors in casts.items() if kind == 'movie'
+    ))
+    write_batches(connection, """INSERT INTO collections_local(id,title,overview,poster,fanart)
+        VALUES(:id,:title,:overview,:poster,:fanart)""", collections)
     connection.execute(text("DELETE FROM audio_tracks WHERE source='kodi'"))
-    for s in shows:
-        connection.execute(text('INSERT INTO shows(id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,audio_count,date_added,in_progress) VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,0,:date_added,:in_progress)'),{**s,'year':year(s['premiered']),'sc':sncount.get(s['id'],0),'ec':epcount[s['id']],'resolution':res(heights.get(s['id']))})
-        connection.execute(text('UPDATE shows SET last_played=:played WHERE id=:id'),{'played':s.get('last_played'),'id':s['id']})
-        connection.execute(text('UPDATE shows SET imdb_id=:imdb,tmdb_id=:tmdb WHERE id=:id'),{'imdb':s.get('imdb_id'),'tmdb':s.get('tmdb_id'),'id':s['id']})
-        connection.execute(text('UPDATE shows SET age_rating=:age,cast_json=:cast,video_codec=:codec,hdr=:hdr,original_title=:original,premiered=:premiered WHERE id=:id'),{'age':s.get('age_rating'),'cast':json.dumps(casts.get(('tvshow',s['id']),[]),ensure_ascii=False),'codec':', '.join(sorted(show_codecs.get(s['id'],[]))),'hdr':', '.join(sorted(show_hdr.get(s['id'],[]))),'original':s.get('original_title'),'premiered':s.get('premiered'),'id':s['id']})
-    for s in seasons:connection.execute(text('INSERT INTO seasons_local VALUES (:id,:show_id,:number,:name,:plot,:poster)'),s)
-    for e in episodes:
-        connection.execute(text("""INSERT INTO episodes_local
-            (id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,
-             audio_count,resume_seconds,date_added,runtime_seconds)
-            VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,
-                    :resolution,:audio_count,:resume_seconds,:date_added,:runtime_seconds)"""),
-            {**e,'sn':int(e['season_number'] or 0),'number':int(e['number'] or 0),'resolution':res(e['height']),
-             'audio_count':counts[('episode',e['id'])],'runtime_seconds':episode_runtime_seconds(e.get('kodi_runtime'))})
-        connection.execute(text('UPDATE episodes_local SET last_played=:played WHERE id=:id'),{'played':e.get('last_played'),'id':e['id']})
+    write_batches(connection, """INSERT INTO shows
+        (id,title,year,plot,genres,rating,poster,fanart,seasons_count,episodes_count,resolution,
+         audio_count,date_added,in_progress,last_played,imdb_id,tmdb_id,age_rating,cast_json,
+         video_codec,hdr,original_title,premiered)
+        VALUES (:id,:title,:year,:plot,:genres,:rating,:poster,:fanart,:sc,:ec,:resolution,
+                0,:date_added,:in_progress,:played,:imdb,:tmdb,:age,:cast,:codec,:hdr,:original,:premiered)""", (
+        {**s, 'year':year(s['premiered']), 'sc':len(season_numbers[s['id']]), 'ec':episode_counts[s['id']],
+         'resolution':res(heights.get(s['id'])), 'played':s.get('last_played'), 'imdb':s.get('imdb_id'),
+         'tmdb':s.get('tmdb_id'), 'age':s.get('age_rating'), 'original':s.get('original_title'),
+         'cast':json.dumps(casts.get(('tvshow',s['id']),[]), ensure_ascii=False),
+         'codec':', '.join(sorted(show_codecs[s['id']])), 'hdr':', '.join(sorted(show_hdr[s['id']]))}
+        for s in shows
+    ))
+    write_batches(connection, """INSERT INTO seasons_local(id,show_id,number,name,plot,poster)
+        VALUES (:id,:show_id,:number,:name,:plot,:poster)""", seasons)
+    write_batches(connection, """INSERT INTO episodes_local
+        (id,show_id,season_id,season_number,number,title,plot,premiered,rating,thumb,file_path,resolution,
+         audio_count,resume_seconds,date_added,runtime_seconds,last_played)
+        VALUES (:id,:show_id,:season_id,:sn,:number,:title,:plot,:premiered,:rating,:thumb,:file_path,
+                :resolution,:audio_count,:resume_seconds,:date_added,:runtime_seconds,:played)""", (
+        {**e, 'sn':int(e['season_number'] or 0), 'number':int(e['number'] or 0), 'resolution':res(e['height']),
+         'audio_count':counts[('episode',e['id'])], 'runtime_seconds':episode_runtime_seconds(e.get('kodi_runtime')),
+         'played':e.get('last_played')}
+        for e in episodes
+    ))
     # v1.0: Purge orphaned user metadata after a successful Kodi refresh.
     # Kodi remains authoritative for media existence; preserve manual metadata
     # for items that are still in the current movie/episode/show catalog.
@@ -188,13 +224,21 @@ def write_extended_catalog(connection, snapshot):
             (kind='movies' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.id={table}.owner))
             OR (kind='series' AND NOT EXISTS (SELECT 1 FROM episodes_local e
                 WHERE e.show_id={table}.owner AND COALESCE(e.season_number,0)={table}.season))"""))
-    for (media_type,media_id),n in counts.items():
-        table='movies' if media_type=='movie' else 'episodes_local'
-        connection.execute(text(f'UPDATE {table} SET audio_count=:n WHERE id=:id'),{'n':n,'id':media_id})
-    indexes=Counter()
-    for t in tracks:
-        key=t['media_type'],t['media_id'];i=indexes[key];indexes[key]+=1
-        connection.execute(text('INSERT OR REPLACE INTO audio_tracks(media_type,media_id,track_index,codec,channels,language,source,title) VALUES (:media_type,:media_id,:i,:codec,:channels,:language,\'kodi\',NULL)'),{**t,'i':i})
+    # Episode counts were included in the insert above.
+    write_batches(connection, 'UPDATE movies SET audio_count=:n WHERE id=:id', (
+        {'n':count, 'id':media_id} for (kind,media_id),count in counts.items() if kind=='movie'
+    ))
+
+    def indexed_tracks():
+        indexes = Counter()
+        for track in tracks:
+            key = track['media_type'], track['media_id']
+            yield {**track, 'i':indexes[key]}
+            indexes[key] += 1
+
+    write_batches(connection, """INSERT OR REPLACE INTO audio_tracks
+        (media_type,media_id,track_index,codec,channels,language,source,title)
+        VALUES (:media_type,:media_id,:i,:codec,:channels,:language,'kodi',NULL)""", indexed_tracks())
     duplicates.index_table(connection, 'shows')
     return {'shows':len(shows),'seasons':len(seasons),'episodes':len(episodes),'collections':len(collections),'audio_tracks':len(tracks)}
 
@@ -220,12 +264,11 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
     if 'watching' in filters:clauses.append('in_progress > 0')
     if 'cartoons' in filters:clauses.append("(LOWER(COALESCE(genres,'')) LIKE '%мульт%' OR LOWER(COALESCE(genres,'')) LIKE '%animation%' OR LOWER(COALESCE(genres,'')) LIKE '%анимац%')")
     where='WHERE '+' AND '.join(clauses) if clauses else ''
-    if sort == "dubbings":
-        migrate_pending_season_dubbings()
+    # Migrate only shows with legacy episode entries, before taking the page snapshot.
+    migrate_pending_season_dubbings()
     order = catalog_order(sort, desc, filters, SHOW_DUB_COUNT)
     with sqlite_engine.connect() as c:
-        if duplicate_filter:
-            c.execute(text('BEGIN'))
+        c.execute(text('BEGIN'))
         scanning = duplicate_filter and duplicates.scan_pending()
         years, genres = catalog_facets(c, "shows")
         total=c.execute(text(f'SELECT COUNT(*) FROM shows {where}'),args).scalar_one()
@@ -233,13 +276,22 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
             total=min(total,35)
             args['limit']=max(0,min(per_page,total-(page-1)*per_page))
         rows=[dict(r) for r in c.execute(text(duplicates.page_sql('shows', where, order, duplicate_filter)),args).mappings()]
+        ids = {'ids':[show['id'] for show in rows]}
+        resolutions = defaultdict(list)
+        names = defaultdict(list)
+        if rows:
+            episodes = text("""SELECT show_id,season_number,resolution FROM episodes_local
+                WHERE show_id IN :ids ORDER BY show_id,season_number,number""").bindparams(bindparam('ids', expanding=True))
+            for show_id, season, quality in c.execute(episodes, ids):
+                resolutions[show_id].append((season, quality))
+            dubbings = text("""SELECT show_id,name FROM season_dubbings_visible
+                WHERE show_id IN :ids GROUP BY show_id,klm_dub_key(name)
+                ORDER BY show_id,MIN(season_number),MIN(position)""").bindparams(bindparam('ids', expanding=True))
+            for show_id, name in c.execute(dubbings, ids):
+                names[show_id].append(name)
     for show in rows:
-        with sqlite_engine.connect() as db:
-            season_rows = db.execute(text('SELECT season_number,resolution FROM episodes_local WHERE show_id=:id ORDER BY season_number,number'), {'id': show['id']}).all()
-        show['resolution_summary'] = season_resolution_summary(season_rows) or show.get('resolution')
-        migrate_season_dubbings(show['id'])
-        with sqlite_engine.connect() as db:
-            show['dubbing_names']=[r[0] for r in db.execute(text('SELECT name FROM season_dubbings_visible WHERE show_id=:id GROUP BY klm_dub_key(name) ORDER BY MIN(season_number),MIN(position)'),{'id':show['id']})]
+        show['resolution_summary'] = season_resolution_summary(resolutions[show['id']]) or show.get('resolution')
+        show['dubbing_names'] = names[show['id']]
         show['dubbing_count'] = len(show['dubbing_names'])
     return {'items':rows,'total':total,'page':page,'per_page':per_page,'pages':(total+per_page-1)//per_page,'years':years,'genres':genres,'duplicates_scanning':scanning}
 
@@ -253,7 +305,9 @@ def show_detail(id):
     with sqlite_engine.connect() as c:
         dub_counts=dict(c.execute(text('SELECT season_number,COUNT(*) FROM season_dubbings_visible WHERE show_id=:id GROUP BY season_number'),{'id':id}).all())
     for e in episodes:e['dubbing_count']=dub_counts.get(e['season_number'],0)
-    return {**dict(show),'resolution_summary':season_resolution_summary((e['season_number'],e['resolution']) for e in episodes) or show['resolution'],'seasons':seasons,'episodes':episodes}
+    qualities = season_resolutions((e['season_number'], e['resolution']) for e in episodes)
+    return {**dict(show), 'resolution_summary': summarize_seasons(qualities) or show['resolution'],
+            'season_resolutions': qualities, 'seasons': seasons, 'episodes': episodes}
 
 def tracks_for(media_type,id):
     with sqlite_engine.connect() as c:
@@ -265,7 +319,12 @@ def audio_dashboard():
     codecs=Counter((r['codec'] or 'Неизвестно').upper() for r in rows)
     langs=Counter((r['language'] or 'Неизвестно').lower() for r in rows)
     channels=Counter(str(r['channels'])+' каналов' if r['channels'] else 'Неизвестно' for r in rows)
-    return {'audio_codecs':[{'name':k,'value':v} for k,v in codecs.most_common(12)],'audio_languages':[{'name':k,'value':v} for k,v in langs.most_common(12)],'audio_channels':[{'name':k,'value':v} for k,v in channels.most_common(12)],'audio_tracks_total':len(rows)}
+    return {
+        'audio_codecs': [{'name': k, 'value': v} for k, v in codecs.most_common()],
+        'audio_languages': [{'name': k, 'value': v} for k, v in langs.most_common()],
+        'audio_channels': [{'name': k, 'value': v} for k, v in channels.most_common()],
+        'audio_tracks_total': len(rows),
+    }
 
 
 def migrate_pending_season_dubbings():
@@ -283,7 +342,7 @@ def top_dubbings():
     with sqlite_engine.connect() as connection:
         return {
             kind: [dict(row) for row in connection.execute(text(f"""
-                SELECT MIN(d.name) AS name, COUNT(DISTINCT media.id) AS value
+                SELECT MIN(d.name) AS name, COUNT(DISTINCT {"COALESCE(media.version_of,media.id)" if kind == "movies" else "media.id"}) AS value
                 FROM {view} d JOIN {table} media ON media.id=d.{owner}
                 GROUP BY klm_dub_key(d.name)
                 ORDER BY value DESC, klm_dub_key(d.name) LIMIT 10
@@ -295,42 +354,65 @@ def top_dubbings():
         }
 
 COLLECTION_SEARCH = "WHERE instr(klm_casefold(COALESCE(c.title,'')), klm_casefold(:q)) > 0"
-COLLECTION_ORDER = "c.title COLLATE NOCASE, c.id"
 
 
-def list_collections(q='', page=1, per_page=50):
+def collection_order(sort, desc):
+    # The paginated list and both navigation arrows must agree, including ties.
+    direction = 'DESC' if desc else 'ASC'
+    title = "klm_casefold(COALESCE(c.title,''))"
+    if sort == 'count':
+        return f"COUNT(m.id) {direction}, {title}, c.id"
+    if sort == 'added':
+        return f"MAX(m.latest_added) IS NULL, MAX(m.latest_added) {direction}, {title}, c.id"
+    return f"{title} {direction}, c.id"
+
+
+# One representative per film and set. Adding any edition updates the set's date.
+def collection_movies(group_movies):
+    return f"""(SELECT film.*, grouped.latest_added FROM movies film JOIN (
+    SELECT MIN(id) AS representative, MAX(datetime(date_added)) AS latest_added
+    FROM movies WHERE set_id IS NOT NULL
+    GROUP BY set_id,{duplicates.movie_group_key(group_movies)}
+) grouped ON film.id=grouped.representative)"""
+
+
+def list_collections(q='', page=1, per_page=50, sort='title', desc=False, group_movies=True):
+    members = collection_movies(group_movies)
     args={'q':q,'limit':per_page,'offset':(page-1)*per_page}
     where=COLLECTION_SEARCH if q else ''
     with sqlite_engine.connect() as conn:
-        total=conn.execute(text(f'SELECT COUNT(*) FROM (SELECT c.id FROM collections_local c JOIN movies m ON m.set_id=c.id {where} GROUP BY c.id HAVING COUNT(m.id)>=2) x'),args).scalar_one()
+        total=conn.execute(text(f'SELECT COUNT(*) FROM (SELECT c.id FROM collections_local c JOIN {members} m ON m.set_id=c.id {where} GROUP BY c.id HAVING COUNT(m.id)>=2) x'),args).scalar_one()
         rows=[dict(r) for r in conn.execute(text(f"""SELECT c.*,ce.expected_count,COUNT(m.id) movie_count,
-            COALESCE((SELECT poster FROM movies WHERE set_id=c.id AND poster IS NOT NULL ORDER BY year LIMIT 1),NULL) fallback_poster,
+            COALESCE((SELECT poster FROM movies WHERE set_id=c.id AND version_of IS NULL AND poster IS NOT NULL ORDER BY year LIMIT 1),NULL) fallback_poster,
             GROUP_CONCAT(DISTINCT m.resolution) resolutions, GROUP_CONCAT(DISTINCT m.hdr) hdr_values,
             SUM(CASE WHEN m.resolution='4K' THEN 1 ELSE 0 END) count_4k,
             SUM(CASE WHEN m.resolution='1080p' THEN 1 ELSE 0 END) count_1080p,
             SUM(CASE WHEN m.resolution IS NULL OR m.resolution NOT IN ('4K','1080p') THEN 1 ELSE 0 END) low_quality_count
-            FROM collections_local c LEFT JOIN collection_expectations ce ON ce.collection_id=c.id LEFT JOIN movies m ON m.set_id=c.id {where}
-            GROUP BY c.id HAVING COUNT(m.id)>=2 ORDER BY {COLLECTION_ORDER} LIMIT :limit OFFSET :offset"""),args).mappings()]
+            FROM collections_local c LEFT JOIN collection_expectations ce ON ce.collection_id=c.id LEFT JOIN {members} m ON m.set_id=c.id {where}
+            GROUP BY c.id HAVING COUNT(m.id)>=2 ORDER BY {collection_order(sort, desc)} LIMIT :limit OFFSET :offset"""),args).mappings()]
     for r in rows:r['poster']=r['poster'] or r.pop('fallback_poster')
 
     return {'items':rows,'total':total,'page':page,'per_page':per_page,'pages':(total+per_page-1)//per_page}
 
-def collection_detail(id, q=''):
+def collection_detail(id, q='', sort='title', desc=False, group_movies=True):
+    members = collection_movies(group_movies)
     where=COLLECTION_SEARCH if q else ''
     with sqlite_engine.connect() as conn:
         c=conn.execute(text('SELECT * FROM collections_local WHERE id=:id'),{'id':id}).mappings().first()
         if not c:return None
-        movies=[dict(r) for r in conn.execute(text("""SELECT m.*,
+        movies=[dict(r) for r in conn.execute(text(f"""SELECT m.*,
             (SELECT COUNT(*) FROM movie_dubbings_visible d WHERE d.media_id=m.id) AS dubbing_count
-            FROM movies m WHERE m.set_id=:id ORDER BY m.year,m.title COLLATE NOCASE"""),{'id':id}).mappings()]
+            FROM {members} m WHERE m.set_id=:id AND m.version_of IS NULL ORDER BY m.year,m.title COLLATE NOCASE"""),{'id':id}).mappings()]
+        if not group_movies:
+            duplicates.use_kodi_counts(conn, movies)
         expected=conn.execute(text('SELECT expected_count FROM collection_expectations WHERE collection_id=:id'),{'id':id}).scalar()
         neighbors=conn.execute(text(f"""
             SELECT previous_id, next_id FROM (
                 SELECT c.id, LAG(c.id) OVER collection_order AS previous_id,
                     LEAD(c.id) OVER collection_order AS next_id
-                FROM collections_local c JOIN movies m ON m.set_id=c.id {where}
+                FROM collections_local c JOIN {members} m ON m.set_id=c.id {where}
                 GROUP BY c.id HAVING COUNT(m.id)>=2
-                WINDOW collection_order AS (ORDER BY {COLLECTION_ORDER})
+                WINDOW collection_order AS (ORDER BY {collection_order(sort, desc)})
             ) WHERE id=:id
         """), {'id':id,'q':q}).mappings().first()
     return {**dict(c),'movies':movies,'movie_count':len(movies),'expected_count':expected,

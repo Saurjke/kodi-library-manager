@@ -1,4 +1,6 @@
 from contextlib import asynccontextmanager
+import logging
+from time import monotonic
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -11,15 +13,20 @@ from app.services.audio_scan import mark_interrupted
 from app.services.duplicates import schedule_scan
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    started = monotonic()
     init_local_db()
+    logger.info("Local SQLite catalog initialized in %.2fs", monotonic() - started)
     mark_interrupted()
     schedule_scan()
     yield
 
 
-app = FastAPI(title="Kodi Library Manager API", version="1.16.2", lifespan=lifespan)
+app = FastAPI(title="Kodi Library Manager API", version="1.17.1", lifespan=lifespan)
 app.include_router(router, prefix="/api")
 app.include_router(audio_scan_router, prefix="/api")
 

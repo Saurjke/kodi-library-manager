@@ -2,6 +2,98 @@
 
 All project changes, with the newest release first.
 
+## v1.17.1 — Updated dialogs
+
+- All dialogs keep the heading and footer in view as you scroll. The primary action is on the right.
+- Filters now have a Cancel button. Page controls and Close appear in the footer of audio scan reports.
+
+## v1.17.0 — KLM settings
+
+- Open Settings in the sidebar to choose a theme, language and badge style, and customize the dashboard and smart filters.
+- In Catalog, turn off dubs or automatic movie grouping. Preferences are saved in this browser.
+- Icon credits moved to About.
+
+## v1.16.17 — Collection sorting and season quality
+
+- In wall and table views, sort collections by title, movie count or most recent addition. Collection navigation follows the selected order.
+- The season picker shows the dub count and video quality. For mixed resolutions, the badge shows the available format closest to the average episode height.
+- Shows with different season resolutions now display MIXED in the header just like in the catalog.
+
+## v1.16.16 — Movie editions and duplicates
+
+- Different files with matching IMDb or TMDB IDs can now appear as versions of one movie. Duplicates still lists each file separately.
+- Version labels reflect resolution, HDR and edition details. The versions button is below the poster and container badges match the other format badges.
+- In wall view, clear Duplicates beside the sort controls without resetting other filters.
+
+## v1.16.15 — Movie versions in newer Kodi databases
+
+- KLM now handles the version codes introduced in Kodi database schema 134. Select Sync after updating to import missing files.
+- The Versions filter shows movies with multiple editions. Open a poster or table row to compare files.
+- Watching and New use the most recently played or added version. Duplicates opens each file separately.
+
+## v1.16.14 — Kodi movie versions
+
+- Sync now imports additional movie versions with their file paths, video formats and audio tracks. Select Sync after updating.
+- A badge on posters and in tables shows how many versions are available. Open a movie to compare editions and choose a file.
+- The Duplicates filter lists each version separately. Collections count the movie once.
+
+## v1.16.13 — Library reliability and performance
+
+- Movie and TV show details now open when only Kodi supplies the original title.
+- Sync writes data in batches. The catalog loads dub counts and episode details for a whole page at once.
+- The overview uses the newer snapshot when one of the requests fails.
+- Release history loads on demand. Nginx compresses scripts and styles and allows browsers to cache hashed assets.
+- The poster processing library has been updated. The audio scanner receives only the system settings it needs.
+
+## v1.16.12 — Counters, tooltips, and alternate titles
+
+- All eight overview counters load from SQLite independently of the charts and the Kodi connection.
+- The last sync date and time now roll into place with Odometer.
+- The donut chart uses translucent gradients and outlines. Tooltips share the same style across the app.
+- A detail page can show the Kodi original title when a Russian main title has no English match in Wikidata.
+
+## v1.16.11 — Faster dashboard loading
+
+- Counters and charts load from local SQLite. The Kodi connection and live counts are fetched in parallel.
+- Movie, TV show, and collection lists load when the corresponding section or detail is opened.
+
+## v1.16.10 — Three rating charts
+
+- Movies, TV shows, and animation have separate rating charts. Each starts at its first populated range and has its own count scale.
+
+## v1.16.9 — Audio and video codec charts
+
+- Four charts show the most frequent values. The Other button lists the remaining entries, including rare video codecs.
+- Translucent tooltips show the full label and count.
+
+## v1.16.8 — New library charts
+
+- Dashboard charts use Apache ECharts, one of the engines behind EvilCharts. Bars grow from the axis, the ring sweeps into view, and calendar cells appear in sequence.
+- Ratings are grouped into one comparison chart with a shared scale and category toggles.
+
+## v1.16.7 — Animated summary and filter counts
+
+- Odometer now animates the Kodi and local movie counts and the counts on Replacement Candidates filters.
+
+## v1.16.6 — Animated library counters
+
+- Library Overview counters roll into place when the cards first come into view and when values update.
+
+## v1.16.5 — Backend startup on NAS
+
+- Restoring file stamps from scan history is faster during startup.
+- Docker allows more time for backend startup and still verifies catalog readiness before starting the frontend.
+
+## v1.16.4 — Posters and audio scan reports
+
+- Catalog posters appear after decoding. Loaded posters no longer keep transforms that could leave their images blank during scrolling.
+- Select or clear all available scan folders and view the result of a scan from the folders page.
+- Scan history shows the date, status, and processed file count. Folder paths link to matching folders.
+
+## v1.16.3 — Collection list scrolling
+
+- The collection list table scrolls with the page. Row animations no longer introduce an inner vertical scrollbar.
+
 ## v1.16.2 — Dashboard scroll animations
 
 - Dashboard summaries, server cards, replacement candidates, and charts fade and slide into view when scrolling in either direction.

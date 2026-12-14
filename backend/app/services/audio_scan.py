@@ -76,16 +76,18 @@ def setup(connection):
     connection.exec_driver_sql("""CREATE TABLE IF NOT EXISTS audio_applied_file_stamps (
         kind TEXT NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL, stamp TEXT NOT NULL,
         PRIMARY KEY(kind,file_id))""")
-    connection.exec_driver_sql("""INSERT OR IGNORE INTO audio_applied_file_stamps(kind,file_id,path,stamp)
+    # Expand the summary once per job instead of walking its groups again for every file.
+    connection.exec_driver_sql("""WITH changed_groups AS MATERIALIZED (
+        SELECT j.id job,j.rowid job_order,json_extract(g.value,'$.kind') kind,
+               json_extract(g.value,'$.owner') owner,json_extract(g.value,'$.season') season
+        FROM audio_scan_jobs j, json_each(j.summary,'$.groups') g
+        WHERE j.status='applied' AND json_extract(g.value,'$.changes') = 1
+    )
+        INSERT OR IGNORE INTO audio_applied_file_stamps(kind,file_id,path,stamp)
         SELECT r.kind,r.file_id,r.path,r.stamp FROM audio_scan_results r
-        JOIN audio_scan_jobs j ON j.id=r.job
-        WHERE j.status='applied' AND r.stamp IS NOT NULL AND r.code IN ('ok','unnamed')
-        AND EXISTS (SELECT 1 FROM json_each(j.summary,'$.groups') g
-                    WHERE json_extract(g.value,'$.changes') = 1
-                      AND json_extract(g.value,'$.kind') = r.kind
-                      AND json_extract(g.value,'$.owner') = r.owner
-                      AND json_extract(g.value,'$.season') = r.season)
-        ORDER BY j.rowid DESC""")
+        JOIN changed_groups g ON g.job=r.job AND g.kind=r.kind AND g.owner=r.owner AND g.season=r.season
+        WHERE r.stamp IS NOT NULL AND r.code IN ('ok','unnamed')
+        ORDER BY g.job_order DESC""")
     connection.exec_driver_sql("""CREATE VIEW IF NOT EXISTS audio_import_display AS
         SELECT a.id,a.kind,a.owner,a.season,a.name_key,
                CASE WHEN o.name_key IS NULL THEN a.name ELSE o.name END name,o.dubbing_type
@@ -404,8 +406,9 @@ def recent_jobs(folder_id=None):
 def history_page(page):
     with sqlite_engine.connect() as connection:
         total = connection.scalar(text("SELECT COUNT(*) FROM audio_scan_jobs"))
-        jobs = [dict(row) for row in connection.execute(text("""SELECT id,status,total,folders,created_at,finished_at
-            FROM audio_scan_jobs ORDER BY rowid DESC LIMIT 20 OFFSET :offset"""),
+        jobs = [dict(row) for row in connection.execute(text("""SELECT j.id,j.status,j.total,j.folders,j.created_at,j.finished_at,
+            (SELECT COUNT(*) FROM audio_scan_results AS r WHERE r.job=j.id) AS processed
+            FROM audio_scan_jobs AS j ORDER BY j.rowid DESC LIMIT 20 OFFSET :offset"""),
                                                         {"offset": (page - 1) * 20}).mappings()]
         scopes = defaultdict(dict)
         for row in connection.execute(text("""SELECT job,folder,prefix FROM audio_scan_folder_runs

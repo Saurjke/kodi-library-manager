@@ -1,10 +1,13 @@
 import {computed, ref, watch} from 'vue';
 import english from './locales/en.json';
-import historyEnglish from './locales/history.en.json';
 
 type Language = 'ru' | 'en';
 const preference = ref<Language>(localStorage.getItem('klm_language') === 'en' ? 'en' : 'ru');
-const translations: Readonly<Record<string, string>> = {...historyEnglish, ...english};
+const translations: Record<string, string> = {...english};
+
+export function registerHistoryTranslations(history: Record<string,string>) {
+  Object.assign(translations, history, english);
+}
 
 const russianErrors: Readonly<Record<string, string>> = {
   'Movie not found': 'Фильм не найден',

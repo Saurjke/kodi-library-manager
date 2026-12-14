@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Files, FileUp, Folder, Info, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
+import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Eye, Files, FileUp, Folder, Info, ListChecks, ListX, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
 import {dubbingLabel, locale, t} from './i18n';
 import DialogHeading from './DialogHeading.vue';
 
@@ -23,7 +23,8 @@ type Issue = {
  tracks:{index:number; name:string|null; language:string|null; codec:string|null; channels:number|null}[];
 };
 type Report = {total:number; changed:number; partial:boolean; revision:string; items:Diff[]};
-type HistoryEntry = {id:string; status:State; total:number; created_at:string; finished_at:string|null; folders:{id:string; path:string|null}[]};
+type HistoryFolder = {id:string; path:string|null};
+type HistoryEntry = {id:string; status:State; processed:number; created_at:string; finished_at:string|null; folders:HistoryFolder[]};
 const HISTORY_PAGE = 'reports';
 const props = defineProps<{visible:boolean; folderId:string}>();
 const emit = defineEmits<{applied:[]; navigate:[id:string]}>();
@@ -81,12 +82,13 @@ const selectedFolder = computed(() => folders.value.find(folder => folder.id ===
 const displayJob = computed(() => {
  if (historyMode.value) return historyJob.value;
  const latest = job.value;
+ if (!props.folderId) return latest;
  const scope = latest?.folder_progress.find(item => item.id === props.folderId);
  const samePath = !scope || !selectedFolder.value || scope.path === selectedFolder.value.path;
  if (latest?.folders.includes(props.folderId) && samePath && (active.value || !historyJob.value || historyJob.value.id === latest.id)) return latest;
  return historyJob.value;
 });
-const startingHere = computed(() => startingFolders.value.includes(props.folderId));
+const startingHere = computed(() => props.folderId ? startingFolders.value.includes(props.folderId) : startingFolders.value.length > 0);
 const finished = computed(() => ['ready','stopped','applied'].includes(displayJob.value?.status ?? ''));
 const canShowResults = computed(() => finished.value && !startingHere.value);
 const progress = computed(() => {
@@ -103,7 +105,9 @@ const currentScanFolder = computed(() => {
  const pending = active.value ? job.value?.folder_progress.filter(item => item.processed < item.total).map(item => item.id) ?? [] : [];
  return [...reading, ...pending, ...ids].find(id => folders.value.some(folder => folder.id === id));
 });
-const availableIds = computed(() => folderIds.value.filter(id => folders.value.some(folder => folder.id === id && folder.available)));
+const selectableIds = computed(() => folders.value.filter(canScanFolder).map(folder => folder.id));
+const availableIds = computed(() => selectableIds.value.filter(id => folderIds.value.includes(id)));
+const selectionLocked = computed(() => scanInProgress.value || loading.value || changingFolders.value);
 const targets = computed(() => folders.value.filter(folder => availableIds.value.includes(folder.id))
  .reduce((sum,folder) => sum + folderCount(folder), 0));
 const fileNumber = computed(() => new Intl.PluralRules(locale.value));
@@ -158,6 +162,10 @@ function folderPercent(id: string) {
 
 function folderCount(folder: FolderItem) {
  return folder.movies + folder.episodes;
+}
+
+function canScanFolder(folder: FolderItem) {
+ return folder.available && folderCount(folder) > 0;
 }
 
 function fileLabel(count:number) {
@@ -248,6 +256,7 @@ function showFolderForm(folder?:FolderItem, remove=false) {
  folderError.value = '';
  void nextTick(() => {
   folderDialog.value?.showModal();
+  folderDialog.value?.querySelector("form")?.scrollTo(0,0);
   if (!remove) addressInput.value?.focus({preventScroll:true});
  });
 }
@@ -343,9 +352,12 @@ async function loadHistory() {
  }
 }
 
-function historyFolderLabel(folder:HistoryEntry['folders'][number]) {
- const item=folders.value.find(item=>item.id===folder.id&&(!folder.path||item.path===folder.path));
- return item?.title || folder.path || t('Источник Kodi');
+function historyFolderAvailable(folder:HistoryFolder) {
+ return folders.value.some(item=>item.id===folder.id&&(!folder.path||item.path===folder.path));
+}
+
+function historyFolderLabel(folder:HistoryFolder) {
+ return folder.path || folders.value.find(item=>item.id===folder.id)?.path || t('Источник Kodi');
 }
 
 async function openReport(id?:string) {
@@ -495,11 +507,19 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    </template>
    <p v-if="folderLoadError" class="error" role="alert">{{t(errorNames[folderLoadError] || 'Не удалось получить данные проверки.')}}</p>
    <p v-if="!loading&&!folderLoadError&&!folders.length">{{t('Пока нет NFS-папок из Kodi. Синхронизируйте медиатеку, чтобы их увидеть.')}}</p>
+   <div v-if="folders.length" class="scan-actions" role="group" :aria-label="t('Выбор папок')">
+    <button class="dashboard-action" type="button" :disabled="selectionLocked||availableIds.length===selectableIds.length" @click="folderIds=[...selectableIds]">
+     <ListChecks :size="17" aria-hidden="true"/> {{t('Выбрать все')}}
+    </button>
+    <button class="dashboard-action" type="button" :disabled="selectionLocked||!folderIds.length" @click="folderIds=[]">
+     <ListX :size="17" aria-hidden="true"/> {{t('Снять выделение')}}
+    </button>
+   </div>
    <div v-if="folders.length" class="scan-folders" :aria-busy="loading">
     <div v-for="folder in folders" :key="folder.id" class="scan-folder-shell">
      <div class="scan-folder">
       <input v-model="folderIds" class="scan-checkbox" type="checkbox" :value="folder.id"
-        :aria-label="t('Выбрать папку {0}',folder.title)" :disabled="!folder.available || scanInProgress || loading">
+        :aria-label="t('Выбрать папку {0}',folder.title)" :disabled="selectionLocked||!canScanFolder(folder)">
       <a class="scan-folder-link" :href="folderHref(folder.id)" @click.prevent="emit('navigate',folder.id)">
        <Folder :size="18" aria-hidden="true"/>
        <span class="scan-folder-location"><strong>{{folder.title}}</strong><small>{{folder.path}}</small></span>
@@ -534,12 +554,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    <p v-if="sourcesResult" role="status">{{t('Добавлено папок: {0}. Пропущено: {1}.',sourcesResult.added,sourcesResult.skipped)}}</p>
   </section>
 
-  <div v-else-if="historyMode" class="scan-panel">
-   <a class="dashboard-action scan-back" href="/audio-scan" @click.prevent="emit('navigate','')">
-    <ArrowLeft :size="17" aria-hidden="true"/> {{t('Все папки')}}
-   </a>
-   <h2 class="scan-history-title">{{t('История проверок озвучек')}}</h2>
-  </div>
+  <a v-else-if="historyMode" class="dashboard-action scan-back" href="/audio-scan" @click.prevent="emit('navigate','')">
+   <ArrowLeft :size="17" aria-hidden="true"/> {{t('Все папки')}}
+  </a>
   <section v-else class="scan-panel scan-detail" :aria-label="selectedFolder?.title||t('Папки для проверки')">
    <a class="dashboard-action scan-back" href="/audio-scan" @click.prevent="emit('navigate','')">
     <ArrowLeft :size="17" aria-hidden="true"/> {{t('Все папки')}}
@@ -576,19 +593,24 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 
    </template>
   </section>
-  <section v-if="!historyMode&&displayJob&&(canShowResults||displayJob.status==='applying')" class="catalog scan-panel scan-results-panel">
+  <section v-if="!historyMode&&displayJob&&(canShowResults||displayJob.status==='applying')" class="catalog scan-panel scan-results-panel" aria-labelledby="scan-results-title">
    <div class="scan-heading">
-    <h2>{{t('Итоги проверки')}}</h2>
+    <h2 id="scan-results-title">{{t('Итоги проверки')}}</h2>
     <button v-if="canShowResults" type="button" class="dashboard-action" aria-haspopup="dialog" @click="openReport()">
-     <ClipboardList :size="17" aria-hidden="true"/> {{t('Результаты')}}
+     <Eye :size="17" aria-hidden="true"/> {{t('Результаты')}}
     </button>
    </div>
+   <p v-if="!folderId&&canShowResults" class="scan-summary" role="status">
+    <Files :size="18" aria-hidden="true"/>
+    {{t('Проверено {0} из {1} файлов.',displayJob.processed.toLocaleString(locale),displayJob.total.toLocaleString(locale))}}
+   </p>
    <p v-if="displayJob.summary&&(displayJob.summary.added||displayJob.summary.removed)" class="scan-summary">
     <Check :size="18" aria-hidden="true"/>
     {{t('Фильмов обновлено: {0}. Сериалов: {1}. Сезонов: {2}. Добавлено озвучек: {3}. Убрано: {4}.',displayJob.summary.movies,displayJob.summary.shows,displayJob.summary.seasons,displayJob.summary.added,displayJob.summary.removed)}}
    </p>
    <p v-else-if="displayJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
    <p v-else-if="displayJob.status==='applied'">{{t('Подтверждённых изменений в озвучках нет.')}}</p>
+   <p v-else-if="!folderId" role="status">{{t(stateNames[displayJob.status])}}</p>
   </section>
   <section v-if="selectedFolder" class="catalog scan-panel scan-workspace">
      <div class="scan-workspace-toolbar">
@@ -634,7 +656,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      </template>
     </div>
   </section>
-  <section v-if="historyMode" class="catalog scan-panel scan-history" :aria-label="t('История проверок озвучек')" :aria-busy="historyLoading">
+  <section v-if="historyMode" class="catalog scan-panel scan-history" aria-labelledby="scan-history-title" :aria-busy="historyLoading">
+   <h2 id="scan-history-title" class="scan-history-title">{{t('История проверок озвучек')}}</h2>
    <p v-if="historyError" class="error" role="alert">{{t('Не удалось получить данные проверки.')}}</p>
    <p v-else-if="!scanHistory" role="status">{{t('Загружаем историю проверок…')}}</p>
    <p v-else-if="!scanHistory.total">{{t('История проверок пока пуста.')}}</p>
@@ -642,16 +665,28 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    <ol v-if="scanHistory?.items.length" class="scan-history-list">
     <li v-for="entry in scanHistory.items" :key="entry.id" class="scan-history-row">
      <div class="scan-history-entry">
-      <strong>{{dateLabel(entry.finished_at||entry.created_at)}}</strong>
-      <div class="scan-history-meta"><span class="scan-track-chip" :aria-live="historyJob?.id===entry.id ? 'polite' : undefined">{{t(stateNames[entry.status])}}</span><span>{{fileLabel(entry.total)}}</span></div>
+      <div class="scan-history-meta">
+       <time :datetime="(entry.finished_at||entry.created_at).replace(' ','T')+'Z'">
+        <Clock3 :size="17" aria-hidden="true"/> {{dateLabel(entry.finished_at||entry.created_at)}}
+       </time>
+       <span :class="{'scan-history-success':entry.status==='applied'}">
+        <Check v-if="entry.status==='applied'" :size="18" aria-hidden="true"/> {{t(stateNames[entry.status])}}
+       </span>
+       <span><Files :size="17" aria-hidden="true"/> {{t('Проверено файлов: {0}',entry.processed.toLocaleString(locale))}}</span>
+      </div>
       <ul class="scan-history-folders">
        <li v-for="folder in entry.folders" :key="folder.id">
-        <Folder :size="14" aria-hidden="true"/> <span>{{historyFolderLabel(folder)}}</span>
+        <a v-if="historyFolderAvailable(folder)" class="scan-history-location" :href="folderHref(folder.id)" @click.prevent="emit('navigate',folder.id)">
+         <Folder :size="21" aria-hidden="true"/> <span>{{historyFolderLabel(folder)}}</span>
+        </a>
+        <span v-else class="scan-history-location">
+         <Folder :size="21" aria-hidden="true"/> <span>{{historyFolderLabel(folder)}}</span>
+        </span>
        </li>
       </ul>
      </div>
      <button v-if="['ready','stopped','applied'].includes(entry.status)" type="button" class="dashboard-action"
-       aria-haspopup="dialog" @click="openReport(entry.id)">{{t('Результаты')}}</button>
+       aria-haspopup="dialog" @click="openReport(entry.id)"><Eye :size="17" aria-hidden="true"/> {{t('Результаты')}}</button>
      <a v-else-if="currentScanFolder&&entry.id===job?.id&&scanInProgress" class="dashboard-action"
        :href="folderHref(currentScanFolder)" @click.prevent="emit('navigate',currentScanFolder)">{{t('Ход проверки')}}</a>
     </li>
@@ -674,7 +709,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     <button type="button" :class="{chosen:reportTab==='results'}" :aria-pressed="reportTab==='results'" @click="reportTab='results'">{{t('Найденные озвучки')}}<span v-if="report" class="scan-tab-count">{{report.total}}</span></button>
     <button type="button" :class="{chosen:reportTab==='issues'}" :aria-pressed="reportTab==='issues'" @click="reportTab='issues'">{{t('Ручная проверка')}}<span v-if="issues" class="scan-tab-count">{{issues.total}}</span></button>
    </div>
-  <div ref="reportBody" class="scan-panel scan-report-body">
+  <div ref="reportBody" class="dialog-body scan-panel scan-report-body">
    <p v-if="reportError" class="error" role="alert">{{t(errorNames[reportError] || 'Не удалось получить данные проверки.')}}</p>
    <template v-if="reportOpen&&reportTab==='results'">
     <p v-if="!report&&!reportError" role="status">{{t('Загружаем результаты…')}}</p>
@@ -750,6 +785,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     </div>
    </template>
   </div>
+  <div class="release-actions">
     <nav v-if="reportOpen && reportTab==='results' && report && report.total>30" class="scan-pagination" :aria-label="t('Страницы результатов')">
      <button class="release-secondary" type="button" :disabled="page<=1" :aria-label="t('Предыдущая страница')" @click="page--"><ChevronLeft :size="18"/></button>
      {{page}} / {{Math.ceil(report.total/30)}}
@@ -760,6 +796,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
       {{issuePage}} / {{Math.ceil(issues.total/30)}}
       <button class="release-secondary" type="button" :disabled="issuePage*30>=issues.total" :aria-label="t('Следующая страница')" @click="issuePage++"><ChevronRight :size="18"/></button>
      </nav>
+    <button type="button" class="release-secondary" @click="reportDialog?.close()">{{t('Закрыть')}}</button>
+  </div>
  </dialog>
  <dialog ref="folderDialog" class="release-dialog dubbing-dialog scan-source-dialog"
      aria-labelledby="scan-source-title" :aria-describedby="removingFolder ? 'scan-remove-description' : undefined"
@@ -768,7 +806,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
   <DialogHeading title-id="scan-source-title"
    :title="t(removingFolder ? 'Убрать папку из списка?' : editingFolder ? 'Редактировать папку' : 'Добавить папку')"
    :close-disabled="changingFolders" @close="closeFolderForm"/>
-  <form @submit.prevent="removingFolder ? removeFolder(removingFolder) : saveFolder()">
+  <form id="scan-folder-form" class="dialog-body" @submit.prevent="removingFolder ? removeFolder(removingFolder) : saveFolder()">
    <p v-if="removingFolder" id="scan-remove-description">
     {{t(removingFolder.origin==='kodi'
       ? 'Папка «{0}» добавлена автоматически из Kodi. Убрать её из списка проверки?'
@@ -787,16 +825,16 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     </label>
    </template>
    <p v-if="folderError" class="error" role="alert">{{t(errorNames[folderError] || 'Не удалось получить данные проверки.')}}</p>
-   <div class="release-actions">
-    <button class="release-secondary" type="button" :autofocus="!!removingFolder" :disabled="changingFolders" @click="closeFolderForm">{{t('Отмена')}}</button>
-    <button v-if="removingFolder" class="dubbing-confirm-action" type="submit" :disabled="scanInProgress||changingFolders">
-     {{t('Убрать папку из списка')}}
-    </button>
-    <button v-else class="primary" type="submit" :disabled="scanInProgress||changingFolders||!folderAddress.trim()">
-     {{t(editingFolder ? 'Сохранить' : 'Добавить')}}
-    </button>
-   </div>
   </form>
+  <div class="release-actions">
+   <button class="release-secondary" type="button" :autofocus="!!removingFolder" :disabled="changingFolders" @click="closeFolderForm">{{t('Отмена')}}</button>
+   <button v-if="removingFolder" class="dubbing-confirm-action" type="submit" form="scan-folder-form" :disabled="scanInProgress||changingFolders">
+    {{t('Убрать папку из списка')}}
+   </button>
+   <button v-else class="primary" type="submit" form="scan-folder-form" :disabled="scanInProgress||changingFolders||!folderAddress.trim()">
+    {{t(editingFolder ? 'Сохранить' : 'Добавить')}}
+   </button>
+  </div>
  </dialog>
 
 </template>
@@ -840,6 +878,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-guide-body strong {color:var(--status-heading);margin-block-end:.35rem}
 .scan-guide-body p {font-size:12px;line-height:1.4}
 .scan-actions button, .scan-heading > :is(button,a), .scan-summary { display: inline-flex; align-items: center; gap: .5rem; }
+.scan-summary > svg { flex: none; }
 .scan-status-link { text-decoration: none; }
 .scan-back { justify-self: start; }
 .scan-detail, .scan-workspace, .scan-report-dialog { --scan-stat-surface:var(--palette-surface-224); }
@@ -853,12 +892,18 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-detail-facts dt { margin-block-end: .3rem; font-size: .79rem; }
 .scan-detail-facts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .scan-workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
-.scan-detail-tabs { align-self: flex-start; margin: 0; }
-.scan-report-dialog[open] { display: flex; flex-direction: column; gap: .9rem; width: min(940px,calc(100% - 2rem)); height: min(720px,calc(100dvh - 2rem)); overflow: hidden; }
-.scan-report-dialog .release-dialog-heading { flex: 0 0 auto; margin-block-end:calc(var(--dialog-padding) - .9rem); }
-.scan-report-dialog > :is(.scan-detail-tabs,.scan-pagination) { flex-shrink: 0; }
+.scan-report-dialog { width: min(940px,calc(100% - 2rem)); height: min(720px,calc(100dvh - 2rem)); }
+.scan-detail-tabs {
+ align-self: flex-start; flex: none; margin: var(--dialog-space) var(--dialog-padding) 0;
+ max-width: calc(100% - 2 * var(--dialog-padding));
+}
 .scan-tab-count { margin-inline-start: .45em; font-variant-numeric: tabular-nums; }
-.scan-report-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px; }
+.scan-report-body { flex-grow: 1; align-content: start; }
+.scan-report-dialog .scan-pagination { margin-inline-end: auto; }
+@media(max-width:420px) {
+ .scan-report-dialog .scan-pagination { gap: 4px; font-size: 12px; }
+ .scan-report-dialog .scan-pagination button { inline-size: 32px; }
+}
 .scan-detail h3 { margin: 0; }
 .scan-duration { display: inline-flex; align-items: center; gap: .45rem; font-variant-numeric: tabular-nums; }
 .scan-spinner { animation: klm-poster-spin 1.3s linear infinite; }
@@ -927,13 +972,26 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-current { overflow-wrap: anywhere; }
 .scan-history-title { margin: 0; }
 .scan-history-list, .scan-history-folders { list-style: none; margin: 0; padding: 0; }
-.scan-history-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem; }
+.scan-history-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .75rem 1rem; padding-block: 1rem; }
 .scan-history-row + .scan-history-row { border-block-start: 1px solid var(--surface-border); }
-.scan-history-entry { display: grid; flex: 1 1 14rem; min-width: 0; gap: .35rem; }
-.scan-history-meta, .scan-history-folders, .scan-history-folders > li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
-.scan-history-meta, .scan-history-folders { color: var(--status-ink); font-size: .85rem; }
-.scan-history-folders > li { overflow-wrap: anywhere; min-width: 0; }
-.scan-history-row > :is(button,a) { margin-inline-start: auto; }
+.scan-history-entry { display: grid; min-width: 0; gap: .65rem; }
+.scan-history-meta, .scan-history-folders { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem; }
+.scan-history-meta { color: var(--status-ink); font-size: .88rem; font-variant-numeric: tabular-nums; }
+.scan-history-meta > * { display: inline-flex; align-items: center; gap: .4rem; }
+.scan-history-meta time { color: var(--status-heading); font-weight: 650; }
+.scan-history-meta time svg { color: var(--scan-time-icon); }
+.scan-history-meta > span:last-child svg { color: var(--scan-file-icon); }
+.scan-history-success { color: var(--scan-time-ink); font-weight: 650; }
+.scan-history-folders > li { min-width: 0; max-width: 100%; }
+.scan-history-location { display: flex; align-items: flex-start; gap: .5rem; border-radius: .5rem; padding: .3rem .45rem; color: var(--status-ink); overflow-wrap: anywhere; text-decoration: none; }
+.scan-history-location svg { flex: none; }
+a.scan-history-location { color: var(--secondary-action-ink); cursor: pointer; transition: background-color var(--motion-interactive), color var(--motion-interactive); }
+a.scan-history-location:is(:hover,:focus-visible) { background: var(--table-row-highlight); color: var(--secondary-action-hover-ink); }
+.scan-history-row > :is(button,a) { justify-self: end; }
+@media (min-width: 701px) {
+ .scan-history-meta > * + *::before { content: ''; inline-size: 1px; block-size: .9rem; margin-inline-end: .45rem; background: var(--surface-border); }
+}
+@media (max-width: 700px) { .scan-history-row { grid-template-columns: minmax(0,1fr); } }
 .scan-row + .scan-row { border-block-start: 1px solid var(--surface-border); }
 .scan-row summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .85rem 0; cursor: pointer; list-style: none; }
 .scan-row summary::-webkit-details-marker { display:none; }
@@ -973,7 +1031,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-issue-list :is(code,small) { color: var(--status-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .scan-retry-file { justify-self: end; }
 .scan-source-dialog .dubbing-rename-field + .dubbing-rename-field { margin-block-start: .85rem; }
-.scan-source-dialog .release-actions > .primary { margin-inline-start: 0; }
 @media (max-width: 550px) {
  .scan-folders-heading { display: grid; grid-template-rows: auto minmax(40px,auto); gap: .5rem; justify-content: stretch; justify-items: start; }
  .scan-folder { grid-template-columns: auto minmax(0,1fr); gap: .35rem .55rem; }

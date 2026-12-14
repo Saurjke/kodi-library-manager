@@ -1,7 +1,7 @@
 {
   "name": "kodi-library-manager-frontend",
   "private": true,
-  "version": "1.16.2",
+  "version": "1.17.1",
   "type": "module",
   "scripts": {
     "build": "vite build",
@@ -10,8 +10,9 @@
     "typecheck": "vue-tsc --noEmit --noUnusedLocals --noUnusedParameters"
   },
   "dependencies": {
-    "vue": "3.5.45",
-    "@lucide/vue": "1.72.0"
+    "@lucide/vue": "1.72.0",
+    "echarts": "6.1.0",
+    "vue": "3.5.45"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.0.11",

@@ -112,8 +112,10 @@ def setup_index(connection):
 
 
 def read_rows(connection, table):
+    # Compare titles only. Expand Kodi's authoritative file links after matching.
+    where = 'WHERE version_of IS NULL' if table == 'movies' else ''
     return [dict(row) for row in connection.execute(
-        text(f'SELECT id,title,year,poster,imdb_id,tmdb_id FROM {table} ORDER BY id')).mappings()]
+        text(f'SELECT id,title,year,poster,imdb_id,tmdb_id FROM {table} {where} ORDER BY id')).mappings()]
 
 
 def publish(connection, table, groups):
@@ -123,10 +125,89 @@ def publish(connection, table, groups):
                            [{'kind': table, 'id': media_id, 'group': group} for media_id, group in groups])
 
 
+def publish_catalog(connection, table, groups):
+    publish(connection, table, groups)
+    if table == 'movies':
+        # Include every version even without art, a year or an external ID.
+        connection.execute(text("""INSERT OR IGNORE INTO catalog_duplicates(media_type,media_id,group_id)
+            SELECT 'movies',id,id FROM movies WHERE version_of IS NULL AND version_count>1"""))
+        connection.execute(text("""INSERT INTO catalog_duplicates(media_type,media_id,group_id)
+            SELECT 'movies',m.id,d.group_id FROM movies m JOIN catalog_duplicates d
+                ON d.media_type='movies' AND d.media_id=m.version_of"""))
+
+
+def index_editions(connection, rows, groups):
+    # Keep version_of intact: it owns Kodi file links and per-file metadata.
+    # Only exact provider matches qualify. Poster/title similarity is for Duplicates only.
+    by_id = {row['id']: row for row in rows}
+    candidates = defaultdict(list)
+    for movie_id, group in groups:
+        candidates[group].append(by_id[movie_id])
+    links = {}
+    files = defaultdict(list)
+    for row in connection.execute(text("""
+        SELECT id,COALESCE(version_of,id) AS owner,file_path,kodi_file_id,edition_group,version_count
+        FROM movies ORDER BY id
+    """)).mappings():
+        files[row['owner']].append(row)
+    for candidates_in_group in candidates.values():
+        clusters = []
+        for movie in candidates_in_group:
+            for cluster in clusters:
+                if all(evidence(movie, other, {}) == 3 and
+                       not (movie['year'] and other['year'] and movie['year'] != other['year'])
+                       for other in cluster):
+                    cluster.append(movie)
+                    break
+            else:
+                clusters.append([movie])
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            members = [f for m in cluster for f in files[m['id']]]
+            paths = {f['file_path'] for f in members if f['file_path']}
+            ids = [f['kodi_file_id'] for f in members if f['kodi_file_id'] is not None]
+            if len(paths) != len(members) or len(set(ids)) != len(ids):
+                continue
+            group_id = min(m['id'] for m in cluster)
+            for m in cluster:
+                links[m['id']] = (group_id, len(members))
+    changes = []
+    for owner, editions in files.items():
+        group_id, count = links.get(owner, (None, len(editions)))
+        for row in editions:
+            if (row['edition_group'], row['version_count']) != (group_id, count):
+                changes.append({'id': row['id'], 'group_id': group_id, 'count': count})
+    if changes:
+        connection.execute(text('UPDATE movies SET edition_group=:group_id,version_count=:count WHERE id=:id'), changes)
+
+
 def index_table(connection, table):
     hashes = dict(connection.execute(text('SELECT url,hash FROM duplicate_art_cache WHERE hash IS NOT NULL')).all())
-    groups, _ = find_groups(read_rows(connection, table), hashes)
-    publish(connection, table, groups)
+    rows = read_rows(connection, table)
+    groups, _ = find_groups(rows, hashes)
+    if table == 'movies':
+        index_editions(connection, rows, groups)
+    publish_catalog(connection, table, groups)
+
+
+def movie_group_key(group_movies):
+    # The preference affects only inferred groups. Kodi's file links stay intact.
+    return 'COALESCE(edition_group,version_of,id)' if group_movies else 'COALESCE(version_of,id)'
+
+
+def use_kodi_counts(connection, rows):
+    """Replace inferred counts in one batch, without changing the shared snapshot."""
+    owners = {r.get('version_of') or r['id'] for r in rows if r.get('edition_group') is not None}
+    if not owners:
+        return
+    counts = dict(connection.execute(text("""
+        SELECT version_of, COUNT(*)+1 FROM movies WHERE version_of IS NOT NULL GROUP BY version_of
+    """)).all())
+    for row in rows:
+        if row.get('edition_group') is not None:
+            row['edition_group'] = None
+            row['version_count'] = counts.get(row.get('version_of') or row['id'], 1)
 
 
 def duplicate_clause(table):
@@ -174,7 +255,7 @@ def _scan_artwork(revision):
             connection.execute(text('INSERT OR REPLACE INTO duplicate_art_cache VALUES(:url,:hash,:checked)'), updates)
         for table, rows in snapshots.items():
             if rows == read_rows(connection, table):
-                publish(connection, table, results[table])
+                publish_catalog(connection, table, results[table])
 
 
 def _run_scans():

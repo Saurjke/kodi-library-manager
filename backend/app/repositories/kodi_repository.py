@@ -1,4 +1,7 @@
-from sqlalchemy import text, inspect
+from collections import Counter
+from itertools import batched
+
+from sqlalchemy import bindparam, text, inspect
 from app.db.kodi import kodi_engine
 
 class KodiRepository:
@@ -9,24 +12,104 @@ class KodiRepository:
     def movie_count(self):
         with kodi_engine.connect() as c: return int(c.execute(text("SELECT COUNT(*) FROM movie")).scalar_one())
 
+    @staticmethod
+    def movie_files(connection):
+        # Kodi stores exactly one default file on movie. Versions and extras share
+        # videoversion, so only include VERSION rows belonging to that movie.
+        schema = inspect(connection)
+        tables = {name.lower() for name in schema.get_table_names()}
+        default = "SELECT idMovie, idFile FROM movie"
+        fallback = "SELECT idMovie, idFile, NULL AS edition FROM movie"
+        if 'videoversion' not in tables:
+            return fallback
+        columns = {col['name'].lower() for col in schema.get_columns('videoversion')}
+        media = next((key for key in ('media_type', 'mediatype') if key in columns), None)
+        if not media or not {'idfile', 'idmedia', 'itemtype'} <= columns:
+            return fallback
+        # Kodi's schema 134 migration renumbered VERSION / EXTRA from 0 / 1
+        # to 1 / 2. Accepting both codes would turn trailers into movies on Omega.
+        revision = None
+        if 'version' in tables:
+            revision = connection.execute(text("SELECT MAX(idVersion) FROM version")).scalar()
+        if revision is not None:
+            version_type = 1 if int(revision) >= 134 else 0
+        else:
+            # Partial exports can lack the version table. A default movie file
+            # is always a version, so use that link to infer the encoding.
+            version_type = connection.execute(text(f"""
+                SELECT v.itemType FROM videoversion v JOIN movie m
+                  ON m.idMovie=v.idMedia AND m.idFile=v.idFile
+                WHERE v.{media}='movie' AND v.itemType IN (0,1)
+                GROUP BY v.itemType ORDER BY COUNT(*) DESC LIMIT 1
+            """)).scalar()
+            if version_type is None:
+                return fallback
+            version_type = int(version_type)
+        # Use the file identity even for editions with identical display names.
+        label, types = "NULL", ""
+        if 'videoversiontype' in tables:
+            names = {col['name'].lower() for col in schema.get_columns('videoversiontype')}
+            keys = ('idtype', 'idversiontype', 'idvideoversiontype')
+            fk = next((key for key in keys if key in columns), None)
+            pk = next((key for key in ('id', *keys) if key in names), None)
+            name = next((key for key in ('name', 'strname') if key in names), None)
+            if fk and pk and name:
+                label = f"t.{name}"
+                types = f"LEFT JOIN videoversiontype t ON t.{pk}=v.{fk}"
+        return f"""SELECT links.idMovie, links.idFile, {label} AS edition
+            FROM ({default} UNION
+                  SELECT vv.idMedia, vv.idFile FROM videoversion vv
+                  JOIN files vf ON vf.idFile=vv.idFile
+                  WHERE vv.{media}='movie' AND vv.itemType={version_type}) links
+            LEFT JOIN videoversion v ON v.idFile=links.idFile AND v.idMedia=links.idMovie
+                AND v.{media}='movie' AND v.itemType={version_type}
+            {types}"""
+
     def fetch_movies(self):
-        # Kodi video DB schema (MyVideos*): c00=title, c01=plot, c05=year, c09=runtime.
-        sql = text("""SELECT m.idMovie, m.c00 AS title, m.c16 AS original_title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), NULLIF(m.c09, '')) AS runtime,
+        with kodi_engine.connect() as c:
+            files = self.movie_files(c)
+            sql = text(f"""SELECT m.idMovie, m.c00 AS title, m.c16 AS original_title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), CASE WHEN f.idFile=m.idFile THEN NULLIF(m.c09, '') END) AS runtime,
           f.strFilename, f.dateAdded, f.lastPlayed AS last_played, f.playCount, p.strPath, m.idSet AS set_id,
-          (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=m.idFile AND b.type=1 AND b.timeInSeconds>0) AS resume_seconds,
+          (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=f.idFile AND b.type=1 AND b.timeInSeconds>0) AS resume_seconds,
           (SELECT GROUP_CONCAT(g.name ORDER BY g.name SEPARATOR ', ') FROM genre_link gl JOIN genre g ON g.genre_id=gl.genre_id WHERE gl.media_id=m.idMovie AND gl.media_type='movie') AS genres,
           (SELECT r.rating FROM rating r WHERE r.media_id=m.idMovie AND r.media_type='movie' ORDER BY r.rating DESC LIMIT 1) AS rating,
           (SELECT r.votes FROM rating r WHERE r.media_id=m.idMovie AND r.media_type='movie' ORDER BY r.rating DESC LIMIT 1) AS votes,
           (SELECT a.url FROM art a WHERE a.media_id=m.idMovie AND a.media_type='movie' AND a.type='poster' LIMIT 1) AS poster,
           (SELECT a.url FROM art a WHERE a.media_id=m.idMovie AND a.media_type='movie' AND a.type='fanart' LIMIT 1) AS fanart,
-          (SELECT MAX(sd.iVideoHeight) FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0) AS video_height,
-          (SELECT sd.strVideoCodec FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0 LIMIT 1) AS video_codec,
-          (SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(sd.strHdrType,''),' ',COALESCE(sd.strHdrDetail,''))) FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0) AS hdr,
-          (SELECT GROUP_CONCAT(DISTINCT sd.strHdrDetail SEPARATOR ', ') FROM streamdetails sd WHERE sd.idFile=m.idFile AND sd.iStreamType=0 AND sd.strHdrDetail IS NOT NULL) AS hdr_detail,
+          (SELECT MAX(sd.iVideoHeight) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0) AS video_height,
+          (SELECT sd.strVideoCodec FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 LIMIT 1) AS video_codec,
+          (SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(sd.strHdrType,''),' ',COALESCE(sd.strHdrDetail,''))) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0) AS hdr,
+          (SELECT GROUP_CONCAT(DISTINCT sd.strHdrDetail SEPARATOR ', ') FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 AND sd.strHdrDetail IS NOT NULL) AS hdr_detail,
           (SELECT u.value FROM uniqueid u WHERE u.media_id=m.idMovie AND u.media_type='movie' AND LOWER(u.type)='imdb' LIMIT 1) AS imdb_id,
-          (SELECT u.value FROM uniqueid u WHERE u.media_id=m.idMovie AND u.media_type='movie' AND LOWER(u.type)='tmdb' LIMIT 1) AS tmdb_id
-          FROM movie m LEFT JOIN files f ON f.idFile=m.idFile LEFT JOIN path p ON p.idPath=f.idPath ORDER BY m.c00""")
-        with kodi_engine.connect() as c: return [dict(r._mapping) for r in c.execute(sql)]
+          (SELECT u.value FROM uniqueid u WHERE u.media_id=m.idMovie AND u.media_type='movie' AND LOWER(u.type)='tmdb' LIMIT 1) AS tmdb_id,
+          linked.idFile AS kodi_file_id, linked.edition AS version_name,
+          CASE WHEN linked.idFile<>m.idFile THEN m.idMovie END AS version_of,
+          (SELECT a.url FROM art a WHERE a.media_type='videoversion' AND a.media_id=linked.idFile
+             AND a.type='poster' LIMIT 1) AS file_poster
+          FROM movie m JOIN ({files}) linked ON linked.idMovie=m.idMovie
+          LEFT JOIN files f ON f.idFile=linked.idFile LEFT JOIN path p ON p.idPath=f.idPath
+          ORDER BY m.c00,m.idMovie,version_of,linked.idFile""")
+            rows = [dict(row) for row in c.execute(sql).mappings()]
+            counts = Counter(row['idMovie'] for row in rows)
+            extra = {}
+            for row in rows:
+                row['version_count'] = counts[row['idMovie']]
+                row['poster'] = row.pop('file_poster') or row['poster']
+                if row['version_of'] is not None:
+                    # Keep Kodi movie IDs for default files. Additional files use
+                    # a disjoint range above Kodi's 32-bit IDs, safe in JS and SQLite.
+                    row['local_id'] = (1 << 32) + row['kodi_file_id']
+                    row['version_tracks'] = []
+                    extra[row['kodi_file_id']] = row
+            tracks = text("""SELECT idFile AS file_id,strAudioCodec AS codec,
+                iAudioChannels AS channels,strAudioLanguage AS language
+                FROM streamdetails WHERE iStreamType=1 AND idFile IN :ids
+                ORDER BY idFile""").bindparams(bindparam('ids', expanding=True))
+            for ids in batched(extra, 500):
+                for track in c.execute(tracks, {'ids': ids}).mappings():
+                    movie = extra[track['file_id']]
+                    movie['version_tracks'].append({**track, 'media_id': movie['local_id'], 'media_type':'movie'})
+            return rows
 
     def fetch_open_matte_movie_ids(self):
         """Explicit Kodi metadata only; never infer an edition from aspect ratio.
@@ -68,11 +151,11 @@ class KodiRepository:
                     matches.update(int(row[0]) for row in c.execute(text(q)))
         return matches
 
-    def library_counts(self):
-        # Query only aggregate counts; never modify Kodi tables.
+    def library_counts(self, *, include_database_info=False):
+        database_info = ", DATABASE() AS database_name, VERSION() AS mariadb_version" if include_database_info else ""
         with kodi_engine.connect() as c:
-            return {
-                "movies": int(c.execute(text("SELECT COUNT(*) FROM movie")).scalar_one()),
-                "shows": int(c.execute(text("SELECT COUNT(*) FROM tvshow")).scalar_one()),
-                "episodes": int(c.execute(text("SELECT COUNT(*) FROM episode")).scalar_one()),
-            }
+            row = c.execute(text(f"""SELECT
+                (SELECT COUNT(*) FROM movie) AS movies,
+                (SELECT COUNT(*) FROM tvshow) AS shows,
+                (SELECT COUNT(*) FROM episode) AS episodes{database_info}""")).mappings().one()
+        return dict(row)

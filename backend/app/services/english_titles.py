@@ -26,11 +26,13 @@ _refresh_status = {"state": "idle", "checked": 0, "total": 0}
 def setup(db):
     db.execute(text("""CREATE TABLE IF NOT EXISTS wikidata_title_cache (
         lookup_key TEXT PRIMARY KEY, title TEXT, original_english INTEGER NOT NULL, retry_after REAL,
-        russian_title TEXT
+        russian_title TEXT, english_retry_after REAL
     )"""))
     columns = {row[1] for row in db.exec_driver_sql("PRAGMA table_info(wikidata_title_cache)")}
     if "russian_title" not in columns:
         db.exec_driver_sql("ALTER TABLE wikidata_title_cache ADD COLUMN russian_title TEXT")
+    if "english_retry_after" not in columns:
+        db.exec_driver_sql("ALTER TABLE wikidata_title_cache ADD COLUMN english_retry_after REAL")
 
 
 def _normalize(value):
@@ -78,7 +80,8 @@ def _state(db, kind, item):
     title = wikidata_title
     source = "wikidata" if title else None
     original = (item["original_title"] or "").strip()
-    latin_original = all("LATIN" in unicodedata.name(char, "") for char in original if char.isalpha())
+    original_letters = [char for char in original if char.isalpha()]
+    latin_original = bool(original_letters) and all("LATIN" in unicodedata.name(char, "") for char in original_letters)
     if cache and original and (
         (title and _normalize(title) == _normalize(original))
         or (cache["original_english"] and latin_original)
@@ -86,6 +89,9 @@ def _state(db, kind, item):
         title, source = original, "kodi"
     primary = _normalize(item["title"])
     primary_is_english = bool(primary and primary in {_normalize(title), _normalize(wikidata_title)})
+    if not title and latin_original and any("CYRILLIC" in unicodedata.name(char, "") for char in primary):
+        # A local fallback still comes from Kodi and must satisfy the detail API schema.
+        title, source = original, "kodi"
     russian_title = cache["russian_title"] if cache else None
     return {"title": title, "source": source,
             "russian_title": russian_title or None,
@@ -104,9 +110,10 @@ def _localized_title(rows, language):
             entry["value"].strip() for row in rows
             if (entry := row.get(field)) and entry.get("xml:lang") == language and entry["value"].strip()
         }
-        if candidates:
-            title = next(iter(candidates)) if len(candidates) == 1 else None
-            return title if title and len(title) <= 300 else None
+        if len(candidates) == 1:
+            title = next(iter(candidates))
+            if len(title) <= 300:
+                return title
     return None
 
 
@@ -154,7 +161,8 @@ def _pending():
     pending = {}
     with sqlite.sqlite_engine.connect() as db:
         cached = set(db.execute(text("""SELECT lookup_key FROM wikidata_title_cache
-            WHERE russian_title IS NOT NULL AND (retry_after IS NULL OR retry_after>:now)"""),
+            WHERE russian_title IS NOT NULL AND (retry_after IS NULL OR retry_after>:now)
+              AND (title IS NOT NULL OR original_english=1 OR retry_after IS NOT NULL OR english_retry_after>:now)"""),
             {"now": time()}).scalars())
         for kind, table in TABLES.items():
             for item in db.execute(text(f"SELECT imdb_id,tmdb_id FROM {table}")).mappings():
@@ -192,21 +200,24 @@ def refresh(pending):
             if start:
                 sleep(0.5)
             results = _fetch_batch(batch)
+            retry_at = time() + 7 * 86400
             rows = [
                 {"key": key, "title": title, "russian_title": russian or "", "english": int(original_english),
-                 "retry_after": None if title or russian or original_english else time() + 7 * 86400}
+                 "retry_after": None if title or russian or original_english else retry_at,
+                 "english_retry_after": None if title or original_english else retry_at}
                 for (key, *_), (title, russian, original_english) in zip(batch, results, strict=True)
             ]
             with sqlite.sqlite_engine.begin() as db:
                 db.execute(text("""INSERT INTO wikidata_title_cache
-                    (lookup_key,title,russian_title,original_english,retry_after)
-                    VALUES (:key,:title,:russian_title,:english,:retry_after)
+                    (lookup_key,title,russian_title,original_english,retry_after,english_retry_after)
+                    VALUES (:key,:title,:russian_title,:english,:retry_after,:english_retry_after)
                     ON CONFLICT(lookup_key) DO UPDATE SET
                         title=COALESCE(excluded.title,wikidata_title_cache.title),
-                        russian_title=excluded.russian_title,
+                        russian_title=COALESCE(NULLIF(excluded.russian_title,''),wikidata_title_cache.russian_title,''),
                         original_english=CASE WHEN excluded.title IS NULL AND excluded.original_english=0
                             THEN wikidata_title_cache.original_english ELSE excluded.original_english END,
-                        retry_after=CASE WHEN wikidata_title_cache.retry_after IS NULL THEN NULL ELSE excluded.retry_after END"""), rows)
+                        retry_after=CASE WHEN wikidata_title_cache.retry_after IS NULL THEN NULL ELSE excluded.retry_after END,
+                        english_retry_after=excluded.english_retry_after"""), rows)
             checked += len(batch)
             _refresh_status = {"state": "running", "checked": checked, "total": total}
     except Exception:

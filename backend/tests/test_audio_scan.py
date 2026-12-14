@@ -307,6 +307,7 @@ def test_scan_history_keeps_old_runs_and_lists_folder_paths(library, monkeypatch
     page = audio_scan.history_page(1)
     assert page["total"] == 22 and len(page["items"]) == 20
     assert page["items"][0]["id"] == scan["id"]
+    assert page["items"][0]["processed"] == scan["processed"] == 3
     assert page["items"][0]["folders"] == [{"id": source_id, "path": "nfs://fixture/media/"}]
     assert [row["id"] for row in audio_scan.history_page(2)["items"]] == ["old1", "old0"]
     assert audio_scan.job("old0")["status"] == "failed"
@@ -318,6 +319,33 @@ def test_scan_history_keeps_old_runs_and_lists_folder_paths(library, monkeypatch
     assert changes["revision"] == review["revision"]
 
 
+def test_startup_restores_latest_applied_stamps_without_overwriting_saved_stamps(library):
+    engine, _, _ = library
+    with engine.begin() as connection:
+        connection.exec_driver_sql("""INSERT INTO audio_scan_jobs(id,status,folders,kind,total,summary)
+            SELECT job.id,job.status,'[]','all',4,
+                   '{"groups":[{"kind":"series","owner":20,"season":1,"changes":true},
+                               {"kind":"series","owner":20,"season":2,"changes":false}]}'
+            FROM (SELECT 'old' id,'applied' status UNION ALL
+                  SELECT 'latest','applied' UNION ALL SELECT 'pending','ready') job""")
+        connection.exec_driver_sql("""INSERT INTO audio_scan_results
+            (job,kind,file_id,owner,season,title,path,code,tracks,stamp,reused)
+            SELECT job.id,'series',file.id,20,file.season,'Series','/media/'||job.id,
+                   file.code,'[]',job.id,0 FROM audio_scan_jobs job
+            CROSS JOIN (SELECT 21 id,1 season,'unnamed' code UNION ALL
+                        SELECT 22,1,'ok' UNION ALL SELECT 23,2,'ok' UNION ALL
+                        SELECT 24,1,'unreadable') file""")
+        connection.exec_driver_sql("""INSERT INTO audio_applied_file_stamps
+            VALUES ('series',22,'/media/current','current')""")
+    sqlite.init_local_db()
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("""SELECT file_id,path,stamp
+            FROM audio_applied_file_stamps ORDER BY file_id""").all() == [
+            (21, "/media/latest", "latest"),
+            (22, "/media/current", "current"),
+        ]
+
+
 def test_collection_counts_only_visible_dubbings(library):
     engine, _, _ = library
     with engine.begin() as connection:
@@ -326,6 +354,151 @@ def test_collection_counts_only_visible_dubbings(library):
         connection.execute(text("""INSERT INTO audio_import_names(kind,owner,season,name,name_key) VALUES
             ('movies',10,-1,'Studio','studio'),('movies',10,-1,'Commentary','commentary')"""))
     assert catalog_v4.collection_detail(230)["movies"][0]["dubbing_count"] == 2
+
+
+def test_dashboard_includes_rare_video_codecs_and_full_audio_distributions(library, monkeypatch):
+    from app.services import system_service
+
+    engine, _, _ = library
+    monkeypatch.setattr(system_service, "sqlite_engine", engine)
+    service = system_service.SystemService()
+    monkeypatch.setattr(service.kodi, "library_counts", lambda: {})
+    codecs = ["avc1", "h.264", "hvc1", "wmv3", "vp9", "mpeg2", "Motion JPEG"]
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO movies(id,title,video_codec) VALUES (?,'Movie',?)",
+            [(index, codec) for index, codec in enumerate(codecs, 11)],
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO audio_tracks(media_type,media_id,track_index,codec,channels,language)"
+            " VALUES ('movie',10,?,?,?,?)",
+            [(index, f"codec{index}", index+1, f"lang{index}") for index in range(13)],
+        )
+    dashboard = service.dashboard()
+    assert [(item["name"], item["value"]) for item in dashboard["codecs"] if item["filter"] == "h264"] == [
+        ("H.264", 2),
+    ]
+    assert {item["filter"] for item in dashboard["codecs"]} == {
+        "h264", "hevc", "vc1", "vp9", "mpeg2", "raw:motionjpeg", None,
+    }
+    assert sum(item["value"] for item in dashboard["codecs"]) == len(codecs)+1
+    assert service.list_movies(filters="raw:motionjpeg")["total"] == 1
+    assert all(len(dashboard[key]) == 13 for key in ("audio_codecs", "audio_languages", "audio_channels"))
+
+
+def test_catalog_queries_do_not_grow_per_item(library, monkeypatch):
+    from app.services import system_service
+
+    engine, _, _ = library
+    monkeypatch.setattr(system_service, "sqlite_engine", engine)
+    with engine.begin() as db:
+        db.exec_driver_sql("INSERT INTO movies(id,title) VALUES (11,'Second')")
+        db.exec_driver_sql("INSERT INTO shows(id,title) VALUES (21,'Second')")
+        db.exec_driver_sql("INSERT INTO episodes_local(id,show_id,season_number,number,resolution) VALUES (23,21,1,1,'4K')")
+        db.exec_driver_sql("INSERT INTO dubbings(media_type,media_id,name) VALUES ('episode',23,'Legacy')")
+    assert catalog_v4.list_shows()['total'] == 2  # Includes the legacy migration.
+    queries = []
+    event.listen(engine, 'before_cursor_execute', lambda conn, cursor, sql, *args: queries.append(sql))
+    for read_page in (system_service.SystemService().list_movies, catalog_v4.list_shows):
+        queries.clear()
+        read_page(per_page=1)
+        first_count = len(queries)
+        queries.clear()
+        items = {item['id']:item for item in read_page(per_page=2)['items']}
+        assert len(queries) == first_count
+        if 21 in items:
+            assert items[21]['resolution_summary'] == '4K'
+            assert items[21]['dubbing_names'] == ['Legacy']
+            assert items[20]['dubbing_names'] == ['Manual series']
+        else:
+            assert items[10]['dubbing_count'] == 1
+            assert items[11]['dubbing_count'] == 0
+
+
+def test_probe_receives_only_runtime_settings(monkeypatch):
+    monkeypatch.setenv('KODI_DB_PASSWORD', 'test-only')
+    monkeypatch.setenv('HTTPS_PROXY', 'test-only')
+
+    def check_environment(command, **kwargs):
+        assert 'PATH' in kwargs['env']
+        assert 'KODI_DB_PASSWORD' not in kwargs['env']
+        assert 'HTTPS_PROXY' not in kwargs['env']
+        raise FileNotFoundError
+
+    monkeypatch.setattr(audio_probe.subprocess, 'Popen', check_environment)
+    with pytest.raises(ProbeError, match='probe_unavailable'):
+        audio_probe.read_tracks(['ffprobe'], Event(), False)
+
+
+def test_detail_routes_accept_local_original_titles(library, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api import routes
+    from app.services import system_service
+
+    engine, _, _ = library
+    monkeypatch.setattr(system_service, "sqlite_engine", engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE movies SET title='Фильм', original_title='Movie'")
+        connection.exec_driver_sql("UPDATE shows SET title='Сериал', original_title='Series'")
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api")
+    with TestClient(app) as client:
+        for path, title in (("/api/movies/10", "Movie"), ("/api/shows/20", "Series")):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.json()["english_title"]["title"] == title
+            assert response.json()["english_title"]["source"] == "kodi"
+
+
+def test_local_dashboard_is_available_during_kodi_connection(library, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import routes
+    from app.services import system_service
+
+    engine, _, _ = library
+    monkeypatch.setattr(system_service, "sqlite_engine", engine)
+    service = system_service.SystemService()
+    monkeypatch.setattr(routes, "system", service)
+    started, release = Event(), Event()
+    calls = []
+
+    def library_counts(include_database_info=False):
+        calls.append(include_database_info)
+        started.set()
+        assert release.wait(5)
+        counts = {"movies": 3, "shows": 4, "episodes": 5}
+        return {**counts, "database_name": "MyVideos", "mariadb_version": "test"} if include_database_info else counts
+
+    monkeypatch.setattr(service.kodi, "library_counts", library_counts)
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api")
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        live = pool.submit(client.get, "/api/system/status?include_library=true")
+        try:
+            assert started.wait(2)
+            overview = client.get("/api/sync/status?include_overview=true").json()
+            assert overview["local_count"] == 1
+            assert "overview" not in client.get("/api/sync/status").json()
+            response = client.get("/api/dashboard?include_live=false")
+            assert response.status_code == 200
+            snapshot = response.json()
+            assert overview["overview"] == {key: snapshot[key] for key in (
+                "cached_movies", "cached_shows", "cached_episodes", "audio_tracks_total",
+                "watched", "unwatched", "movies_in_collections", "movies_without_collections",
+            )}
+            assert [snapshot[key] for key in ("cached_movies", "cached_shows", "cached_episodes")] == [1, 1, 2]
+            assert snapshot["live"] is None
+            assert calls == [True]
+            assert not live.done()
+        finally:
+            release.set()
+        assert live.result(timeout=3).json()["library"] == {"movies": 3, "shows": 4, "episodes": 5}
+        assert client.get("/api/dashboard").json()["live"] == {"movies": 3, "shows": 4, "episodes": 5}
 
 
 def test_collection_neighbors_follow_filtered_order_across_pages(library):
@@ -718,3 +891,22 @@ def test_scan_flags_deleted_movie_without_erasing_imported_names(library, monkey
     assert audio_scan.report(scan["id"], 1, True)["items"][0]["code"] == "missing"
     assert audio_scan.report(scan["id"], 1)["changed"] == 0
     assert [row["name"] for row in catalog_v4.dubbings_for("movie", 10)] == ["Manual movie", "Studio"]
+
+
+def test_collection_sorting_and_neighbors_share_order(library):
+    engine, _, _ = library
+    with engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO collections_local(id,title) VALUES (100,'Тест Я'),(200,'Тест а'),(300,'Тест Б')")
+        c.exec_driver_sql("""INSERT INTO movies(id,set_id,date_added,version_of) VALUES
+            (101,100,'2026-01-01',NULL),(102,100,NULL,NULL),(103,100,'2026-12-01',101),
+            (201,200,NULL,NULL),(202,200,NULL,NULL),
+            (301,300,'2026-03-01',NULL),(302,300,NULL,NULL),(303,300,NULL,NULL)""")
+    for sort, desc, order in [
+        ('title',False,[200,300,100]), ('title',True,[100,300,200]),
+        ('count',True,[300,200,100]), ('count',False,[200,100,300]),
+        ('added',False,[300,100,200]), ('added',True,[100,300,200]),
+    ]:
+        pages = [catalog_v4.list_collections('тест', page, 1, sort, desc) for page in (1,2,3)]
+        assert [p['items'][0]['id'] for p in pages] == order
+        detail = catalog_v4.collection_detail(order[1], 'тест', sort, desc)
+        assert [detail['previous_id'], detail['next_id']] == [order[0],order[2]]

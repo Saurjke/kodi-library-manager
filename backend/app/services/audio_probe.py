@@ -280,7 +280,9 @@ def probe(media: Input, stop: Event) -> list[dict]:
 
 def read_tracks(command, stop, disc):
     try:
-        env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        # ffprobe only needs executable lookup, locale and OS runtime paths.
+        runtime_keys = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"}
+        env = {key: value for key, value in os.environ.items() if key.upper() in runtime_keys}
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
     except FileNotFoundError as error:
         raise ProbeError("probe_unavailable") from error

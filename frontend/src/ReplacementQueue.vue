@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, watch} from 'vue';
 import {ArrowUpRight, ChevronLeft, ChevronRight} from '@lucide/vue';
+import Odometer from './Odometer.vue';
 import PosterImage from './PosterImage.vue';
 import {locale, t} from './i18n';
 
@@ -90,7 +91,7 @@ function caption(item:ReplacementCandidate){
    <div v-if="breakdown.length" class="replacement-summary" role="group" :aria-label="t('Причины для проверки')">
     <button v-for="item in breakdown" :key="item.key" type="button" class="replacement-summary-item"
      :class="['summary-'+item.key,{chosen:group===item.key}]" :aria-pressed="group===item.key"
-     @click="selectGroup(item.key)"><b>{{number.format(item.count)}}</b> {{t(item.label)}}</button>
+     @click="selectGroup(item.key)"><b><Odometer :value="item.count"/></b> {{t(item.label)}}</button>
    </div>
    <div v-if="visible.length" class="replacement-list">
     <button v-for="item in visible" :key="item.media_type+':'+item.id" type="button" class="replacement-item" @click="emit('open',item)">

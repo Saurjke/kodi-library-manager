@@ -57,6 +57,7 @@ class Episode(StoredRecord):
 
 
 class ShowDetail(MediaSummary):
+    season_resolutions: dict[int, str] | None = None
     original_title: str | None = None
     english_title: EnglishTitle | None = None
     plot: str | None = None

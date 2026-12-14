@@ -25,7 +25,7 @@ def health():
         raise HTTPException(503, "catalog_unavailable") from None
     return {"status": "ok"}
 @router.get('/system/status')
-def system_status(): return system.kodi_status()
+def system_status(include_library:bool=False): return system.kodi_status(include_library)
 
 @router.get('/system/runtime')
 def runtime_info():
@@ -67,7 +67,7 @@ def runtime_info():
     }
 
 @router.get('/sync/status')
-def sync_status(): return system.sync_status()
+def sync_status(include_overview:bool=False): return system.sync_status(include_overview)
 @router.post('/sync')
 def sync():
     if not sync_lock.acquire(blocking=False):
@@ -84,32 +84,16 @@ def available_codecs():
     """Read codec chips from the actual synced SQLite snapshot, not a hardcoded shortlist."""
     import re
     from collections import Counter
-    from app.db.sqlite import sqlite_engine
-    from sqlalchemy import text
+    from app.services.catalog_filters import VIDEO_CODEC_LABELS, canonical_video_codec
 
-    known = {
-        'hevc': 'HEVC', 'h264': 'H.264', 'vc1': 'VC-1',
-        'av1': 'AV1', 'vp9': 'VP9', 'mpeg2': 'MPEG-2', 'mpeg4': 'MPEG-4',
-    }
-    def canonical(raw):
-        compact = re.sub(r'[^a-z0-9]', '', raw.lower())
-        if not compact: return None
-        if 'hevc' in compact or 'h265' in compact or compact in ('hev1','hvc1'):return 'hevc'
-        if 'h264' in compact or 'avc' in compact:return 'h264'
-        if 'vc1' in compact or compact=='wmv3':return 'vc1'
-        if 'av1' in compact or compact=='av01':return 'av1'
-        if 'vp9' in compact:return 'vp9'
-        if 'mpeg2' in compact:return 'mpeg2'
-        if 'mpeg4' in compact or 'xvid' in compact or 'divx' in compact:return 'mpeg4'
-        # Rare codec names are still searchable. IDs are validated before SQL use.
-        return 'raw:'+compact[:48]
+    known = VIDEO_CODEC_LABELS
     def describe(values):
         counts=Counter()
         display={}
         for value in values:
             for raw in re.split(r'[,;/]',str(value or '')):
                 raw=raw.strip()
-                token=canonical(raw)
+                token=canonical_video_codec(raw)
                 if not token:continue
                 counts[token]+=1
                 display.setdefault(token,known.get(token,raw.upper()))
@@ -124,21 +108,21 @@ def available_codecs():
             'movies_details':movie_items, 'series_details':series_items}
 
 @router.get('/movies', response_model=schemas.MediaPage, response_model_exclude_unset=True)
-def movies(q:str|None=None,page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),sort:str='title',filters:str='',collection_id:int|None=None,year:str='',genre:str='',desc:bool=False): return system.list_movies(q,page,per_page,sort,filters,collection_id,year,genre,desc)
+def movies(q:str|None=None,page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),sort:str='title',filters:str='',collection_id:int|None=None,year:str='',genre:str='',desc:bool=False,group_movies:bool=True): return system.list_movies(q,page,per_page,sort,filters,collection_id,year,genre,desc,group_movies)
 @router.get('/movies/{movie_id}/related', response_model=schemas.Items[schemas.MediaSummary], response_model_exclude_unset=True)
-def related_movies(movie_id:int):
-    return {'items':system.related_movies(movie_id)}
+def related_movies(movie_id:int, group_movies:bool=True):
+    return {'items':system.related_movies(movie_id, group_movies=group_movies)}
 
 @router.get('/movies/{movie_id}', response_model=schemas.MovieDetail, response_model_exclude_unset=True)
-def movie_detail(movie_id:int):
-    item=system.movie_detail(movie_id)
+def movie_detail(movie_id:int, group_movies:bool=True):
+    item=system.movie_detail(movie_id,group_movies)
     if not item: raise HTTPException(status_code=404,detail='Movie not found')
     item["english_title"] = english_titles.read("movie", movie_id)
     return item
 
 @router.get('/dashboard')
-def dashboard():
-    return system.dashboard()
+def dashboard(include_live:bool=True):
+    return system.dashboard(include_live)
 
 @router.get('/metadata/titles/refresh', response_model=schemas.TitleRefresh)
 def title_refresh_status():
@@ -171,12 +155,13 @@ def audio_tracks(media_type:str,media_id:int):
     if media_type not in ('movie','episode'):raise HTTPException(400,'Unsupported type')
     return {'tracks':catalog_v4.tracks_for(media_type,media_id)}
 @router.get('/collections', response_model=schemas.CatalogPage[schemas.Collection], response_model_exclude_unset=True)
-def collections(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200)):
-    return catalog_v4.list_collections(q,page,per_page)
+def collections(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),
+                sort:str='title',desc:bool=False,group_movies:bool=True):
+    return catalog_v4.list_collections(q,page,per_page,sort,desc,group_movies)
 
 @router.get('/collections/{collection_id}', response_model=schemas.CollectionDetail, response_model_exclude_unset=True)
-def collection_detail(collection_id:int, q:str=''):
-    result=catalog_v4.collection_detail(collection_id,q)
+def collection_detail(collection_id:int, q:str='', sort:str='title', desc:bool=False, group_movies:bool=True):
+    result=catalog_v4.collection_detail(collection_id,q,sort,desc,group_movies)
     if result is None:raise HTTPException(404,'Collection not found')
     return result
 

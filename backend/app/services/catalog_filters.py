@@ -1,6 +1,33 @@
 import re
 
 
+VIDEO_CODEC_LABELS = {
+    'hevc': 'HEVC', 'h264': 'H.264', 'vc1': 'VC-1',
+    'av1': 'AV1', 'vp9': 'VP9', 'mpeg2': 'MPEG-2', 'mpeg4': 'MPEG-4',
+}
+
+
+def canonical_video_codec(raw):
+    compact = re.sub(r'[^a-z0-9]', '', raw.lower())
+    if not compact:
+        return None
+    if 'hevc' in compact or 'h265' in compact or compact in ('hev1', 'hvc1'):
+        return 'hevc'
+    if 'h264' in compact or 'avc' in compact:
+        return 'h264'
+    if 'vc1' in compact or compact == 'wmv3':
+        return 'vc1'
+    if 'av1' in compact or compact == 'av01':
+        return 'av1'
+    if 'vp9' in compact:
+        return 'vp9'
+    if 'mpeg2' in compact:
+        return 'mpeg2'
+    if 'mpeg4' in compact or 'xvid' in compact or 'divx' in compact:
+        return 'mpeg4'
+    return 'raw:'+compact[:48]
+
+
 RESOLUTION_RANK = """CASE
     WHEN resolution='4K' THEN 4
     WHEN resolution='1080p' THEN 3
@@ -63,7 +90,7 @@ def video_filter_clauses(filters, params):
         if token.startswith('raw:') and re.fullmatch(r'[a-z0-9]{1,48}', token[4:]):
             param = f'rare_codec_{index}'
             clauses.append(
-                f"LOWER(REPLACE(REPLACE(REPLACE(COALESCE(video_codec,''),'-',''),'.',''),'_','')) LIKE :{param}"
+                f"LOWER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(video_codec,''),'-',''),'.',''),'_',''),' ','')) LIKE :{param}"
             )
             params[param] = '%' + token[4:] + '%'
     return clauses
