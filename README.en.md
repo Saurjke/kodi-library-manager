@@ -68,14 +68,16 @@ The background request sends only identifiers, and results are stored locally. S
 
 ## Artwork cache
 
-KLM saves posters, backdrops and episode thumbnails as WebP files in `storage/images/artwork` when you browse the catalog. Saved artwork works offline. After a sync, KLM checks a changed Kodi artwork URL the next time it is requested. If the URL stays the same, KLM checks the source on the first request after a day. It serves the saved copy if the download fails. The cache has a 512 MiB storage budget.
+KLM saves posters, backdrops and episode thumbnails as WebP files in `storage/images/artwork` when you browse the catalog. The cache has a 512 MiB storage budget. Saved artwork works offline. After a sync, KLM checks a changed Kodi artwork URL the next time it is requested. If the URL stays the same, KLM serves the saved copy and checks for updates in the background on the first request after a day.
+
+KLM requests smaller TMDB images for catalog cards. If the server has no saved copy and cannot fetch an image within one second, the browser may contact `image.tmdb.org` directly. Offline access requires at least one successful server download.
 
 ## Scan audio tracks
 
 1. Sync the library, then open **Audio track scan** from the dashboard. KLM discovers NFS paths already present in Kodi's catalog.
 2. Select the folders you want to scan. Use the edit action to narrow a source to a subfolder, or import the `video` section from Kodi's `sources.xml` to use your defined source names and paths. You can also add a catalog path manually.
-3. Start the scan and open a folder to see progress and elapsed time. Completed reports are available from the folder and in the shared scan history.
-4. KLM saves confirmed dubbings automatically when the scan finishes. Review saved dubbings and problem files in **Results**. An incomplete season keeps its earlier dubbings, and stopping a scan leaves the catalog unchanged.
+3. Start the scan and open a folder to see progress and elapsed time.
+4. KLM saves confirmed dubbings automatically when the scan finishes. Open each folder to review its saved dubbings and problem files. An incomplete season keeps its earlier dubbings, and stopping a scan leaves the catalog unchanged.
 
 KLM uses `ffprobe` to read audio metadata. The scanner compares file metadata to reuse cached results for unchanged files. A file that is missing on disk but still listed by Kodi appears in the report. Clean the Kodi library and sync KLM to refresh the catalog. Back up `storage/` to retain the reports, imported dubs, and manual entries.
 

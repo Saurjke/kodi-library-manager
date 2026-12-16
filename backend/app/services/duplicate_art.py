@@ -26,13 +26,23 @@ def download_art(url, redirects=2):
         return None
     # Pin the connection to the validated public address, including after redirects.
     addresses = socket.getaddrinfo(target.hostname, port, type=socket.SOCK_STREAM)
-    public = next((item[4][0] for item in addresses if ip_address(item[4][0]).is_global
-                   and not ip_address(item[4][0]).is_multicast), None)
+    public = list(dict.fromkeys(item[4][0] for item in addresses
+                                if ip_address(item[4][0]).is_global and not ip_address(item[4][0]).is_multicast))
+    # One unreachable CDN address should not disable the entire host on a NAS.
+    # Keep both attempts pinned and do not retry an HTTP response or a partial read.
     if not public:
         return None
     connection_type = HTTPSConnection if target.scheme == 'https' else HTTPConnection
-    connection = connection_type(target.hostname, port, timeout=3)
-    connection._create_connection = lambda _address, *args: socket.create_connection((public, port), *args)
+    for index, address in enumerate(public[:2]):
+        connection = connection_type(target.hostname, port, timeout=3)
+        connection._create_connection = lambda _address, *args, ip=address: socket.create_connection((ip, port), *args)
+        try:
+            connection.connect()
+            break
+        except (OSError, HTTPException):
+            connection.close()
+            if index or len(public) == 1:
+                raise
     try:
         path = target.path or '/'
         if target.query:

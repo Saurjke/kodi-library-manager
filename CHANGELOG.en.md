@@ -2,6 +2,20 @@
 
 All project changes, with the newest release first.
 
+## v1.19.4 — Audio scans by folder
+
+- The audio scan page now lists folders only. Open a folder to see progress, detected dubbings and skipped files.
+- After a multi-folder scan, the change counts reflect only the folder you open.
+
+## v1.19.3 — Audio scan history
+
+- The local build separated results and history into tabs and grouped scans by date.
+
+## v1.19.2 — Poster loading
+
+- KLM requests smaller TMDB posters and shows saved images during background updates.
+- When the server is slow, the browser can fetch a poster directly from TMDB. Temporary failures trigger automatic retries.
+
 ## v1.19.1 — Local artwork and audio scan reports
 
 - KLM stores catalog artwork on the server and refreshes it when the image changes in Kodi.

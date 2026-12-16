@@ -5,6 +5,7 @@ from io import BytesIO
 import logging
 import os
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import time
@@ -16,9 +17,22 @@ from app.services.duplicate_art import download_art, poster_reference
 
 logger = logging.getLogger(__name__)
 FRESH_SECONDS = 86400
-RETRY_SECONDS = 300
+RETRY_SECONDS = 15
 MAX_CACHE_BYTES = 512 * 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024
+
+
+def tmdb_preview(source: str, width: int) -> str | None:
+    # This URL can be sent to a browser. Never forward a catalog URL verbatim,
+    # including credentials, arbitrary hosts, paths or query parameters.
+    match = re.fullmatch(
+        r"https?://image\.tmdb\.org/t/p/(?:original|w[0-9]+)/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))",
+        poster_reference(source), re.IGNORECASE | re.ASCII,
+    )
+    if not match:
+        return None
+    size = "w500" if width <= 640 else "w1280"
+    return f"https://image.tmdb.org/t/p/{size}/{match[1]}"
 
 
 class ArtworkCache:
@@ -51,16 +65,20 @@ class ArtworkCache:
         path = self.path(key)
         with self.locks[int(path.stem[:2], 16) % len(self.locks)]:
             cached = self.read(key)
-            if cached and cached[0] == reference and time() - cached[1] < FRESH_SECONDS:
+            if cached and self.is_fresh(cached, source):
                 return cached[2]
             with self.prune_lock:
                 if self.retry_after.get((key, reference), 0) > time():
                     return cached[2] if cached else None
+            failure = "no usable image"
             try:
                 payload = _optimized_image(source, width)
-            except (OSError, ValueError, HTTPException, Image.DecompressionBombError):
+            except (OSError, ValueError, HTTPException, Image.DecompressionBombError) as error:
+                # Log the failure type, never the source URL or credentials.
+                failure = type(error).__name__
                 payload = None
             if not payload:
+                logger.info("Artwork unavailable for %s (%s)", key, failure)
                 with self.prune_lock:
                     if len(self.retry_after) >= 4096:
                         self.retry_after.pop(next(iter(self.retry_after)))
@@ -73,11 +91,8 @@ class ArtworkCache:
     def reference(source: str) -> bytes:
         return sha256(poster_reference(source).encode()).hexdigest().encode()
 
-    def fresh(self, key: str, source: str) -> bytes | None:
-        cached = self.read(key)
-        if cached and cached[0] == self.reference(source) and time() - cached[1] < FRESH_SECONDS:
-            return cached[2]
-        return None
+    def is_fresh(self, cached, source: str) -> bool:
+        return cached[0] == self.reference(source) and time() - cached[1] < FRESH_SECONDS
 
     def save(self, path: Path, reference: bytes, payload: bytes):
         temp = None
@@ -118,7 +133,11 @@ class ArtworkCache:
 
 
 def _optimized_image(source: str, width: int) -> bytes | None:
-    payload = download_art(poster_reference(source))
+    original = poster_reference(source)
+    preview = tmdb_preview(source, width)
+    payload = download_art(preview or original)
+    if not payload and preview and preview != original:
+        payload = download_art(original)
     if not payload:
         return None
     with Image.open(BytesIO(payload), formats=("JPEG", "PNG", "WEBP")) as art:

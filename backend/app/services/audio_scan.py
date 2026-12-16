@@ -697,6 +697,15 @@ def in_report_folder(row, folder_id, legacy_prefix):
             or bool(legacy_prefix and source_contains(clean_path(row["path"]), legacy_prefix)))
 
 
+def change_counts(groups):
+    visible = [row for row in groups if row["added"] or row["removed"]]
+    return {"movies": sum(row["kind"] == "movies" for row in visible),
+            "shows": len({row["owner"] for row in visible if row["kind"] == "series"}),
+            "seasons": sum(row["kind"] == "series" for row in visible),
+            "added": sum(len(row["added"]) for row in visible),
+            "removed": sum(len(row["removed"]) for row in visible)}
+
+
 def report(job_id, page, warnings=False, folder_id=None, *, review=False):
     with sqlite_engine.connect() as connection:
         current = read_job(connection, job_id)
@@ -740,7 +749,10 @@ def report(job_id, page, warnings=False, folder_id=None, *, review=False):
         if not review:
             groups = changes
         changed = 0 if current["error"] == "stale_report" else sum(row["changes"] for row in groups)
-        return {"total": len(groups), "changed": changed,
+        # A multi-folder run has one shared job summary. Count this folder's
+        # saved changes across all pages before slicing the displayed rows.
+        summary = change_counts(changes) if folder_id and current["status"] == "applied" else None
+        return {"total": len(groups), "changed": changed, "summary": summary,
                 "partial": any(not row["reliable"] for row in groups),
                 "revision": signature(changes),
                 "items": [public_diff(row) for row in groups[offset:offset + 30]]}
@@ -840,12 +852,7 @@ def save(job_id, previous_status, skip_warnings, revision):
                     connection.execute(text("""INSERT INTO audio_applied_file_stamps(kind,file_id,path,stamp)
                         VALUES(:kind,:file_id,:path,:stamp) ON CONFLICT(kind,file_id)
                         DO UPDATE SET path=excluded.path,stamp=excluded.stamp"""), verified)
-            visible = [row for row in changes if row["added"] or row["removed"]]
-            summary = {"movies": sum(row["kind"] == "movies" for row in visible),
-                       "shows": len({row["owner"] for row in visible if row["kind"] == "series"}),
-                       "seasons": sum(row["kind"] == "series" for row in visible),
-                       "added": sum(len(row["added"]) for row in visible), "removed": sum(len(row["removed"]) for row in visible),
-                       "groups": [public_diff(row) for row in changes]}
+            summary = {**change_counts(changes), "groups": [public_diff(row) for row in changes]}
             connection.execute(text("UPDATE audio_scan_jobs SET status='applied',pending=0,summary=:summary WHERE id=:id"),
                                {"id": job_id, "summary": json.dumps(summary, ensure_ascii=False)})
     except ProbeError as error:

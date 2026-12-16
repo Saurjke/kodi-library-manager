@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Files, FileUp, Folder, Info, ListChecks, ListX, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
+import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Files, FileUp, Folder, Info, ListChecks, ListX, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
 import {dubbingLabel, locale, t} from './i18n';
 import DialogHeading from './DialogHeading.vue';
 
@@ -22,10 +22,7 @@ type Issue = {
  title:string; season:number; episode:number|null; kind:'movies'|'series'; file_id:number; path:string; code:string; folders:string[];
  tracks:{index:number; name:string|null; language:string|null; codec:string|null; channels:number|null}[];
 };
-type Report = {total:number; changed:number; partial:boolean; revision:string; items:Diff[]};
-type HistoryFolder = {id:string; path:string|null};
-type HistoryEntry = {id:string; status:State; processed:number; created_at:string; finished_at:string|null; folders:HistoryFolder[]};
-const HISTORY_PAGE = 'reports';
+type Report = {total:number; changed:number; partial:boolean; revision:string; items:Diff[]; summary?:Job["summary"]};
 const props = defineProps<{visible:boolean; folderId:string}>();
 const emit = defineEmits<{applied:[]; navigate:[id:string]}>();
 const folders = ref<FolderItem[]>([]);
@@ -38,15 +35,11 @@ const resultError = ref('');
 const issueError = ref('');
 const reportError = computed(()=>reportTab.value==='results'?resultError.value:issueError.value);
 const retryableIssueCodes = new Set(['missing','unreadable','timeout','changed','playlist_unreadable','nfs_access']);
-const scanHistory = ref<{items:HistoryEntry[]; total:number; per_page:number}|null>(null);
-const historyPage = ref(1);
-const historyError = ref('');
-const historyLoading = ref(false);
 const error = ref('');
 const scanError = ref('');
 const busy = ref(false);
 const startingFolders = ref<string[]>([]);
-const historyJob = ref<Job|null>(null);
+const folderJob = ref<Job|null>(null);
 const loading = ref(true);
 const folderLoadError = ref('');
 const folderDialog = ref<HTMLDialogElement|null>(null);
@@ -68,26 +61,18 @@ let folderLoadRequest = 0;
 let reportRequest = 0;
 let issueRequest = 0;
 let operation = 0;
-let historyRequest = 0;
-let selectionRequest = 0;
-let historyPageRequest = 0;
+let folderJobRequest = 0;
 
 const active = computed(() => ['scanning','stopping','applying'].includes(job.value?.status ?? ''));
 const scanInProgress = computed(() => startingFolders.value.length > 0 || active.value);
-const historyMode = computed(() => props.folderId === HISTORY_PAGE);
-const displayedHistoryDate = computed(() => {
- const entry = scanHistory.value?.items.find(item => item.id === historyJob.value?.id);
- return entry?.finished_at || entry?.created_at || null;
-});
 const selectedFolder = computed(() => folders.value.find(folder => folder.id === props.folderId));
 const displayJob = computed(() => {
- if (historyMode.value) return historyJob.value;
+ if (!props.folderId) return null;
  const latest = job.value;
- if (!props.folderId) return latest;
  const scope = latest?.folder_progress.find(item => item.id === props.folderId);
  const samePath = !scope || !selectedFolder.value || scope.path === selectedFolder.value.path;
- if (latest?.folders.includes(props.folderId) && samePath && (active.value || !historyJob.value || historyJob.value.id === latest.id)) return latest;
- return historyJob.value;
+ if (latest?.folders.includes(props.folderId) && samePath && (active.value || !folderJob.value || folderJob.value.id === latest.id)) return latest;
+ return folderJob.value;
 });
 const startingHere = computed(() => props.folderId ? startingFolders.value.includes(props.folderId) : startingFolders.value.length > 0);
 const finished = computed(() => ['ready','stopped','applied'].includes(displayJob.value?.status ?? ''));
@@ -99,7 +84,8 @@ const progress = computed(() => {
 });
 const currentFiles = computed(() => displayJob.value?.current.filter(file => file.folders.includes(props.folderId)) ?? []);
 const percentage = computed(() => percent(progress.value, finished.value));
-const reportFolder = computed(() => historyMode.value || displayJob.value?.folders.length===1 ? '' : props.folderId);
+const reportFolder = computed(() => displayJob.value?.folders.length===1 ? '' : props.folderId);
+const folderSummary = computed(() => reportFolder.value ? report.value?.summary : displayJob.value?.summary);
 const scanNotice = computed(() => scanError.value || displayJob.value?.error || '');
 const currentScanFolder = computed(() => {
  const ids = startingFolders.value.length ? startingFolders.value : (job.value?.folders ?? []);
@@ -230,7 +216,7 @@ function accept(value: Job|null) {
  if (completed) {
   folderIds.value = folderIds.value.filter(id => !value.folders.includes(id));
  }
- if (historyJob.value?.id === value?.id) historyJob.value = value;
+ if (folderJob.value?.id === value?.id) folderJob.value = value;
  if (completed && props.visible) void loadFolders();
  if (completed && value.status==='applied') emit('applied');
  schedule();
@@ -315,56 +301,17 @@ async function importSources(event:Event) {
  finally { changingFolders.value = false; }
 }
 
-async function loadRecent() {
+async function loadFolderJob() {
  const folder = props.folderId;
- const token = ++historyRequest;
- if (!folder || !props.visible || historyMode.value) return;
+ const token = ++folderJobRequest;
+ if (!folder || !props.visible || displayJob.value) return;
  try {
-  const result = await request<{items:{id:string;status:State;pending?:boolean}[]}>('/jobs?folder_id='+encodeURIComponent(folder));
-  if (token !== historyRequest) return;
-  if (!displayJob.value && result.items[0]) await selectReport(result.items[0].id);
- } catch (cause) { if (token === historyRequest) message(cause, scanError); }
-}
-
-async function selectReport(id:string) {
- if (id === displayJob.value?.id) return;
- const token = ++selectionRequest;
- try {
-  const result = job.value?.id===id ? job.value : await request<Job>('/jobs/'+id);
-  if (token === selectionRequest && (historyMode.value || result.folders.includes(props.folderId))) {
-   scanError.value = '';
-   historyJob.value = result;
-  }
- } catch (cause) { if (token === selectionRequest) message(cause, scanError); }
-}
-
-async function loadHistory() {
- if (!props.visible || !historyMode.value) return;
- const token=++historyPageRequest;
- historyLoading.value=true;
- historyError.value='';
- try {
-  const result=await request<NonNullable<typeof scanHistory.value>>('/history?page='+historyPage.value);
-  if(token!==historyPageRequest)return;
-  scanHistory.value=result;
-  const completed = result.items.filter(entry => ['ready','stopped','applied'].includes(entry.status));
-  if (!completed.some(entry=>entry.id===historyJob.value?.id)) {
-   if (completed.length) void selectReport(completed[0].id);
-   else historyJob.value = null;
-  }
- } catch(cause) {
-  if(token===historyPageRequest)message(cause,historyError);
- } finally {
-  if(token===historyPageRequest)historyLoading.value=false;
- }
-}
-
-function historyFolderAvailable(folder:HistoryFolder) {
- return folders.value.some(item=>item.id===folder.id&&(!folder.path||item.path===folder.path));
-}
-
-function historyFolderLabel(folder:HistoryFolder) {
- return folder.path || folders.value.find(item=>item.id===folder.id)?.path || t('Источник Kodi');
+  const result = await request<{items:{id:string}[]}>('/jobs?folder_id='+encodeURIComponent(folder));
+  const id = result.items[0]?.id;
+  if (token !== folderJobRequest || !id || displayJob.value) return;
+  const recent = await request<Job>('/jobs/'+encodeURIComponent(id));
+  if (token === folderJobRequest && recent.folders.includes(folder)) folderJob.value = recent;
+ } catch (cause) { if (token === folderJobRequest) message(cause, scanError); }
 }
 
 async function loadReport(warnings=false) {
@@ -417,8 +364,8 @@ async function start(force = false, issue?:Issue) {
  if (issue && !folder) return;
  const ids = folder ? (folder.available && folderCount(folder) ? [folder.id] : []) : availableIds.value;
  if (busy.value || scanInProgress.value || loading.value || changingFolders.value || !ids.length || (!folder && !targets.value)) return;
- ++selectionRequest;
- historyJob.value = null;
+ ++folderJobRequest;
+ folderJob.value = null;
  startingFolders.value = ids;
  if (issue && folder && folder.id !== props.folderId) emit('navigate',folder.id);
  const contentKind = folder?.content_kind;
@@ -431,16 +378,10 @@ watch(() => props.visible, visible => {
  if (visible) void loadFolders();
 }, {immediate:true});
 watch([() => props.visible, () => props.folderId], () => {
- ++selectionRequest;
- historyJob.value = null;
- ++historyPageRequest;
- historyPage.value=1;
- scanHistory.value=null;
+ folderJob.value = null;
  scanError.value = '';
- void loadRecent();
- void loadHistory();
+ void loadFolderJob();
 }, {immediate:true});
-watch([() => displayJob.value?.id, () => displayJob.value?.status], () => { if (finished.value) void loadRecent(); });
 watch([() => displayJob.value?.id, () => displayJob.value?.status, reportFolder, () => props.visible], () => {
  page.value = issuePage.value = 1;
  report.value = issues.value = null;
@@ -450,7 +391,6 @@ watch([() => displayJob.value?.id, () => displayJob.value?.status, reportFolder,
 const reportContext = [() => displayJob.value?.id, () => displayJob.value?.status, reportFolder, inlineReport] as const;
 watch([...reportContext, page], () => { void loadReport(); });
 watch([...reportContext, issuePage], () => { void loadReport(true); });
-watch([historyPage, () => job.value?.status], () => { void loadHistory(); });
 onMounted(async () => {
  const token = operation;
  try {
@@ -464,9 +404,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 
 <template>
  <div v-if="visible" class="audio-scan">
-  <section v-if="!folderId||historyMode" class="catalog scan-panel scan-folders-panel" aria-labelledby="scan-folders-heading">
-   <div class="scan-heading scan-folders-heading"><h2 id="scan-folders-heading">{{t(historyMode?'История проверок озвучек':'Папки для проверки')}}</h2>
-    <div v-if="!historyMode" class="scan-actions">
+  <section v-if="!folderId" class="catalog scan-panel" aria-labelledby="scan-folders-heading">
+   <div class="scan-heading scan-folders-heading"><h2 id="scan-folders-heading">{{t('Папки для проверки')}}</h2>
+    <div class="scan-actions">
      <a v-if="currentScanFolder&&scanInProgress" class="primary scan-start-control scan-status-link" :href="folderHref(currentScanFolder)"
        @click.prevent="emit('navigate',currentScanFolder)">
       <LoaderCircle class="scan-spinner" :size="17" aria-hidden="true"/>
@@ -482,18 +422,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     <div class="scan-guide-body">
      <strong id="scan-folders-guide">{{t('Как работает проверка озвучек')}}</strong>
      <p>{{t('Отметьте папки и нажмите «Сканировать папки». KLM перечитает новые и изменённые файлы и возьмёт результаты для остальных из кэша.') }}</p>
-     <p>{{t('По завершении KLM сохранит подтверждённые озвучки в каталоге. Проблемные файлы пропускаются и остаются в отчёте проверки.') }}</p>
+     <p>{{t('KLM автоматически сохранит подтверждённые озвучки. Откройте папку, чтобы увидеть ход проверки, сохранённые озвучки и пропущенные файлы.') }}</p>
     </div>
    </div>
-   <div class="media-tabs scan-view-tabs" role="group" :aria-label="t('Разделы проверки озвучек')">
-    <button type="button" :class="{chosen:!historyMode}" :aria-pressed="!historyMode" @click="historyMode&&emit('navigate','')">
-     <Folder :size="17" aria-hidden="true"/> {{t('Папки')}}
-    </button>
-    <button type="button" :class="{chosen:historyMode}" :aria-pressed="historyMode" @click="!historyMode&&emit('navigate',HISTORY_PAGE)">
-     <ClipboardList :size="17" aria-hidden="true"/> {{t('Проверки')}}
-    </button>
-   </div>
-   <template v-if="!historyMode">
     <div class="scan-heading scan-folder-toolbar">
      <div v-if="folders.length" class="scan-actions" role="group" :aria-label="t('Выбор папок')">
       <button class="dashboard-action" type="button" :disabled="selectionLocked||availableIds.length===selectableIds.length" @click="folderIds=[...selectableIds]">
@@ -557,7 +488,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     </div>
    </div>
 
-   </template>
   </section>
 
   <section v-else class="scan-panel scan-detail" :aria-label="selectedFolder?.title||t('Папки для проверки')">
@@ -640,66 +570,15 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      </template>
     </div>
   </section>
-  <section v-if="historyMode" class="catalog scan-panel scan-history" aria-labelledby="scan-folders-heading" :aria-busy="historyLoading">
-   <p v-if="historyError" class="error" role="alert">{{t('Не удалось получить данные проверки.')}}</p>
-   <p v-else-if="!scanHistory" role="status">{{t('Загружаем историю проверок…')}}</p>
-   <p v-else-if="!scanHistory.total">{{t('История проверок пока пуста.')}}</p>
-   <p v-if="scanNotice" class="error" role="alert">{{t(errorNames[scanNotice] || 'Не удалось получить данные проверки.')}}</p>
-   <ol v-if="scanHistory?.items.length" class="scan-history-list">
-    <li v-for="entry in scanHistory.items" :key="entry.id" class="scan-history-row" :class="{'scan-history-selected':historyJob?.id===entry.id}">
-     <div class="scan-history-entry">
-      <div class="scan-history-meta">
-       <label v-if="['ready','stopped','applied'].includes(entry.status)" class="scan-history-select">
-        <input type="radio" name="scan-report" :checked="historyJob?.id===entry.id" @change="selectReport(entry.id)"
-         :aria-label="t('Проверка от {0}',dateLabel(entry.finished_at||entry.created_at))">
-        <time :datetime="(entry.finished_at||entry.created_at).replace(' ','T')+'Z'">
-         <Clock3 :size="17" aria-hidden="true"/> {{dateLabel(entry.finished_at||entry.created_at)}}
-        </time>
-       </label>
-       <time v-else :datetime="(entry.finished_at||entry.created_at).replace(' ','T')+'Z'">
-        <Clock3 :size="17" aria-hidden="true"/> {{dateLabel(entry.finished_at||entry.created_at)}}
-       </time>
-       <span :class="{'scan-history-success':entry.status==='applied'}">
-        <Check v-if="entry.status==='applied'" :size="18" aria-hidden="true"/> {{t(stateNames[entry.status])}}
-       </span>
-       <span><Files :size="17" aria-hidden="true"/> {{t('Проверено файлов: {0}',entry.processed.toLocaleString(locale))}}</span>
-      </div>
-      <ul class="scan-history-folders">
-       <li v-for="folder in entry.folders" :key="folder.id">
-        <a v-if="historyFolderAvailable(folder)" class="scan-history-location" :href="folderHref(folder.id)" @click.prevent="emit('navigate',folder.id)">
-         <Folder :size="21" aria-hidden="true"/> <span>{{historyFolderLabel(folder)}}</span>
-        </a>
-        <span v-else class="scan-history-location">
-         <Folder :size="21" aria-hidden="true"/> <span>{{historyFolderLabel(folder)}}</span>
-        </span>
-       </li>
-      </ul>
-     </div>
-     <a v-if="currentScanFolder&&entry.id===job?.id&&scanInProgress" class="dashboard-action"
-       :href="folderHref(currentScanFolder)" @click.prevent="emit('navigate',currentScanFolder)">{{t('Ход проверки')}}</a>
-    </li>
-   </ol>
-   <nav v-if="scanHistory&&scanHistory.total>scanHistory.per_page" class="scan-pagination" :aria-label="t('Страницы истории проверок')">
-    <button class="release-secondary" type="button" :disabled="historyLoading||historyPage<=1" :aria-label="t('Предыдущая страница')" @click="historyPage--"><ChevronLeft :size="18"/></button>
-    {{historyPage}} / {{Math.ceil(scanHistory.total/scanHistory.per_page)}}
-    <button class="release-secondary" type="button" :disabled="historyLoading||historyPage*scanHistory.per_page>=scanHistory.total" :aria-label="t('Следующая страница')" @click="historyPage++"><ChevronRight :size="18"/></button>
-   </nav>
-  </section>
-  <section v-if="folderId&&displayJob&&(inlineReport||displayJob.status==='applying')" class="catalog scan-panel scan-results-panel" aria-labelledby="scan-results-title">
+  <section v-if="selectedFolder&&displayJob&&(inlineReport||displayJob.status==='applying')" class="catalog scan-panel scan-results-panel" aria-labelledby="scan-results-title">
    <div class="scan-heading">
     <h2 id="scan-results-title">{{t('Итоги проверки')}}</h2>
-    <time v-if="historyMode&&displayedHistoryDate" class="scan-report-date">{{dateLabel(displayedHistoryDate)}}</time>
    </div>
-   <p v-if="historyMode" class="scan-summary" role="status">
-    <Files :size="18" aria-hidden="true"/>
-    {{t('Проверено {0} из {1} файлов.',displayJob.processed.toLocaleString(locale),displayJob.total.toLocaleString(locale))}}
-   </p>
-   <p v-if="displayJob.summary&&(displayJob.summary.added||displayJob.summary.removed)" class="scan-summary">
+   <p v-if="folderSummary&&(folderSummary.added||folderSummary.removed)" class="scan-summary">
     <Check :size="18" aria-hidden="true"/>
-    {{t('Фильмов обновлено: {0}. Сериалов: {1}. Сезонов: {2}. Добавлено озвучек: {3}. Убрано: {4}.',displayJob.summary.movies,displayJob.summary.shows,displayJob.summary.seasons,displayJob.summary.added,displayJob.summary.removed)}}
+    {{t('Фильмов обновлено: {0}. Сериалов: {1}. Сезонов: {2}. Добавлено озвучек: {3}. Убрано: {4}.',folderSummary.movies,folderSummary.shows,folderSummary.seasons,folderSummary.added,folderSummary.removed)}}
    </p>
    <p v-else-if="displayJob.status==='applying'" role="status">{{t('Обновляем каталог…')}}</p>
-   <p v-else-if="historyMode" role="status">{{t(stateNames[displayJob.status])}}</p>
    <template v-if="inlineReport">
    <div class="media-tabs scan-detail-tabs" role="group" :aria-label="t('Разделы отчёта')">
     <button type="button" :class="{chosen:reportTab==='results'}" :aria-pressed="reportTab==='results'" @click="reportTab='results'">{{t('Найденные озвучки')}}<span v-if="report" class="scan-tab-count">{{report.total}}</span></button>
@@ -891,16 +770,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-detail-facts dt { margin-block-end: .3rem; font-size: .79rem; }
 .scan-detail-facts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .scan-workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
-.scan-view-tabs, .scan-detail-tabs { justify-self: start; margin: 0; }
-.scan-view-tabs > button { display: inline-flex; align-items: center; gap: .5rem; }
+.scan-detail-tabs { justify-self: start; margin: 0; }
 .scan-source-actions { margin-inline-start: auto; }
 .scan-tab-count { margin-inline-start: .45em; font-variant-numeric: tabular-nums; }
 .scan-report-footer { display: flex; justify-content: flex-end; }
-.scan-history-select input { margin: 0; accent-color: var(--focus-outline); cursor: pointer; }
-.scan-history-select { cursor: pointer; }
-.scan-history-select time { display: inline-flex; align-items: center; gap: .4rem; }
-.scan-history-selected .scan-history-select { color: var(--secondary-action-hover-ink); }
-.scan-report-date { color: var(--status-ink); font-variant-numeric: tabular-nums; }
 .scan-detail h3 { margin: 0; }
 .scan-duration { display: inline-flex; align-items: center; gap: .45rem; font-variant-numeric: tabular-nums; }
 .scan-spinner { animation: klm-poster-spin 1.3s linear infinite; }
@@ -967,27 +840,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
  .klm-sync-progress > .scan-progress-fill { transition: none; }
 }
 .scan-current { overflow-wrap: anywhere; }
-.scan-history-list, .scan-history-folders { list-style: none; margin: 0; padding: 0; }
-.scan-history-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .75rem 1rem; padding-block: 1rem; }
-.scan-history-row + .scan-history-row { border-block-start: 1px solid var(--surface-border); }
-.scan-history-entry { display: grid; min-width: 0; gap: .65rem; }
-.scan-history-meta, .scan-history-folders { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem; }
-.scan-history-meta { color: var(--status-ink); font-size: .88rem; font-variant-numeric: tabular-nums; }
-.scan-history-meta > * { display: inline-flex; align-items: center; gap: .4rem; }
-.scan-history-meta time { color: var(--status-heading); font-weight: 650; }
-.scan-history-meta time svg { color: var(--scan-time-icon); }
-.scan-history-meta > span:last-child svg { color: var(--scan-file-icon); }
-.scan-history-success { color: var(--scan-time-ink); font-weight: 650; }
-.scan-history-folders > li { min-width: 0; max-width: 100%; }
-.scan-history-location { display: flex; align-items: flex-start; gap: .5rem; border-radius: .5rem; padding: .3rem .45rem; color: var(--status-ink); overflow-wrap: anywhere; text-decoration: none; }
-.scan-history-location svg { flex: none; }
-a.scan-history-location { color: var(--secondary-action-ink); cursor: pointer; transition: background-color var(--motion-interactive), color var(--motion-interactive); }
-a.scan-history-location:is(:hover,:focus-visible) { background: var(--table-row-highlight); color: var(--secondary-action-hover-ink); }
-.scan-history-row > :is(button,a) { justify-self: end; }
-@media (min-width: 701px) {
- .scan-history-meta > * + *::before { content: ''; inline-size: 1px; block-size: .9rem; margin-inline-end: .45rem; background: var(--surface-border); }
+@media (max-width: 560px) {
+ .scan-detail-tabs { display:flex; max-width:100%; min-width:0; }
+ .scan-detail-tabs > button { padding:.55rem .4rem; gap:.25rem; white-space:normal; }
 }
-@media (max-width: 700px) { .scan-history-row { grid-template-columns: minmax(0,1fr); } }
 .scan-row + .scan-row { border-block-start: 1px solid var(--surface-border); }
 .scan-row summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .85rem 0; cursor: pointer; list-style: none; }
 .scan-row summary::-webkit-details-marker { display:none; }

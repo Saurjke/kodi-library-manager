@@ -1,4 +1,12 @@
 {
+  "Проверка озвучек по папкам": "Audio scans by folder",
+  "В разделе проверки озвучек остался список папок. Откройте папку, чтобы увидеть ход проверки, найденные озвучки и пропущенные файлы.": "The audio scan page now lists folders only. Open a folder to see progress, detected dubbings and skipped files.",
+  "После сканирования нескольких папок счётчики изменений показывают данные только для открытой папки.": "After a multi-folder scan, the change counts reflect only the folder you open.",
+  "История проверок озвучек": "Audio scan history",
+  "В локальной сборке итоги и историю проверок разделили на вкладки. Запуски за один день сгруппировали по дате.": "The local build separated results and history into tabs and grouped scans by date.",
+  "Загрузка постеров": "Poster loading",
+  "KLM запрашивает уменьшенные постеры TMDB и показывает сохранённые изображения во время фонового обновления.": "KLM requests smaller TMDB posters and shows saved images during background updates.",
+  "При задержке на сервере браузер может загрузить постер напрямую с TMDB. После временного сбоя загрузка повторяется автоматически.": "When the server is slow, the browser can fetch a poster directly from TMDB. Temporary failures trigger automatic retries.",
   "Убрана линия между именем базы данных и пользователем в настройках Kodi.": "Removed the divider between the database name and username in Kodi settings.",
   "Локальные постеры и отчёты по озвучкам": "Local artwork and audio scan reports",
   "KLM сохраняет изображения каталога на сервере и обновляет их при изменении в Kodi.": "KLM stores catalog artwork on the server and refreshes it when the image changes in Kodi.",

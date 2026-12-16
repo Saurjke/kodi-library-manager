@@ -311,7 +311,7 @@ const smartMedia=ref<'movies'|'series'>('movies');
 const catalogMedia=ref<'movies'|'series'|'collection'>('movies');
 const related=ref<MediaSummary[]>([]);
 const relatedShows=ref<MediaSummary[]>([]);
-const portalVersion='v1.19.1';
+const portalVersion='v1.19.4';
 
 const options=ref(readOptions());
 const settingsSection=ref<SettingsSection|null>(null);
@@ -1667,7 +1667,12 @@ async function restoreRoute(){
   go('dashboard',false);
   return;
  }
- if(first==='audio-scan'){audioFolderId.value=path[1]||'';go('audio-scan',false);return}
+ if(first==='audio-scan'){
+  const legacy=path[1]==='reports'||path[1]==='results';
+  audioFolderId.value=legacy?'':path[1]||'';
+  if(legacy)pushRoute('/audio-scan',true);
+  go('audio-scan',false);return
+ }
  if(first==='changelog'){go('changelog',false);return}
  let media=params.get('media')||'movies',smart=params.get('smart')||'';
  let id=params.get('id');

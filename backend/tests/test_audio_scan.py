@@ -848,8 +848,12 @@ def test_four_probe_workers_share_two_slots_per_volume(library, monkeypatch):
     assert maximum == {1: 2, 2: 2}
     assert [item["processed"] for item in result["folder_progress"]] == [4, 4]
     assert audio_scan.report(job["id"], 1)["total"] == 8
+    applied = apply_scan(result)
+    assert applied["summary"]["movies"] == 8
     for folder in folders:
-        assert audio_scan.report(job["id"], 1, folder_id=folder["id"])["total"] == 4
+        scoped = audio_scan.report(job["id"], 1, folder_id=folder["id"], review=True)
+        assert scoped["total"] == 4
+        assert scoped["summary"] == {"movies": 4, "shows": 0, "seasons": 0, "added": 4, "removed": 0}
 
 
 def test_removed_kodi_source_stays_hidden_until_explicitly_added(library, monkeypatch):
