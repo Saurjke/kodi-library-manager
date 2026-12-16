@@ -18,6 +18,10 @@ from app.services.replacements import replacement_candidates
         ("bluray://udf%3A%2F%2FDiscs%2FFilm.iso/BDMV/PLAYLIST/00001.mpls", None),
         ("nfs://nas/BDMV Collector.mkv", None),
         ("nfs://nas/BDMV/Archived movie.mkv", None),
+        ("nfs://nas/Film.mp4?name=trailer.mkv", "mp4"),
+        ("nfs://nas/Film.avi%23copy.mkv", "legacy_container"),
+        ("bluray://nas/Disc/Extra.mkv", "bdmv"),
+        ("stack://nfs://nas/Part1.mp4 , nfs://nas/Part2.mkv", "mp4"),
     ],
 )
 def test_disc_structure_and_container_reasons(path, reason):

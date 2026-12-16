@@ -20,6 +20,11 @@ REASONS = {
 
 
 def _file_format(value: str) -> str:
+    # Plain MKV paths dominate long series. Encoded paths, query strings
+    # and Blu-ray virtual URLs still need the full parser below.
+    if (value.endswith(".mkv") and value[:7].lower() != "bluray:"
+            and "%" not in value and "?" not in value and "#" not in value):
+        return "MKV"
     for _ in range(2):
         decoded = unquote(value)
         if decoded == value:
@@ -40,8 +45,10 @@ def _file_format(value: str) -> str:
 
 def _file_issues(row, *, has_codec: bool):
     path = str(row.get("file_path") or "").strip()
-    paths = path[8:].split(" , ") if path.casefold().startswith("stack://") else [path]
-    containers = {_file_format(value) for value in paths}
+    if path[:8].casefold() == "stack://":
+        containers = {_file_format(value) for value in path[8:].split(" , ")}
+    else:
+        containers = {_file_format(path)}
     issues = set()
     if "BDMV" in containers:
         issues.add("bdmv")

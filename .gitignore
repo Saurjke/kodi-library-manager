@@ -5,6 +5,8 @@ __pycache__/
 node_modules/
 dist/
 storage/sqlite/*.db
+kodi-connection.json
+.kodi-connection-*.tmp
 storage/logs/*
 storage/images/*
 !.gitkeep

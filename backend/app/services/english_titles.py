@@ -51,17 +51,28 @@ def cache_key(kind, imdb_id, tmdb_id):
     return _lookup_identity(kind, imdb_id, tmdb_id)[0]
 
 
+def setup_search_indexes(db):
+    # Store normalized values on write. Substring searches still scan, but only
+    # the compact index, without converting every title and provider ID in Python.
+    for kind, table in TABLES.items():
+        db.exec_driver_sql(f"""CREATE INDEX IF NOT EXISTS idx_{table}_search ON {table}(
+            klm_casefold(title), klm_casefold(original_title),
+            klm_title_cache_key('{kind}', imdb_id, tmdb_id))""")
+    db.exec_driver_sql("""CREATE INDEX IF NOT EXISTS idx_alias_search ON wikidata_title_cache(
+        klm_casefold(title), klm_casefold(russian_title), retry_after, lookup_key)""")
+
+
 def title_search_clause(kind: MediaType, query: str, params: dict) -> str:
     table = TABLES[kind]
     params.update(q=query.casefold(), title_cache_now=time())
-    return f"""(
-        instr(klm_casefold({table}.title), :q) > 0
-        OR instr(klm_casefold({table}.original_title), :q) > 0
-        OR EXISTS (
-            SELECT 1 FROM wikidata_title_cache AS alt
-            WHERE alt.lookup_key = klm_title_cache_key('{kind}', {table}.imdb_id, {table}.tmdb_id)
-              AND (alt.retry_after IS NULL OR alt.retry_after > :title_cache_now)
-              AND (instr(klm_casefold(alt.title), :q) > 0 OR instr(klm_casefold(alt.russian_title), :q) > 0)
+    return f"""id IN (
+        SELECT id FROM {table} INDEXED BY idx_{table}_search
+        WHERE instr(klm_casefold(title), :q) > 0
+        OR instr(klm_casefold(original_title), :q) > 0
+        OR klm_title_cache_key('{kind}', imdb_id, tmdb_id) IN (
+            SELECT lookup_key FROM wikidata_title_cache INDEXED BY idx_alias_search
+            WHERE (retry_after IS NULL OR retry_after > :title_cache_now)
+              AND (instr(klm_casefold(title), :q) > 0 OR instr(klm_casefold(russian_title), :q) > 0)
         )
     )"""
 

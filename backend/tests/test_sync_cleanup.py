@@ -1,6 +1,6 @@
 """Sync removes metadata for deleted movies without touching retained media."""
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from app.db import sqlite
 from app.services import catalog_v4
@@ -8,6 +8,7 @@ from app.services import catalog_v4
 
 def test_sync_cleans_up_deleted_movies(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'klm.db'}")
+    event.listen(engine, "connect", sqlite._register_unicode_search)
     monkeypatch.setattr(sqlite, 'sqlite_engine', engine)
     monkeypatch.setattr(catalog_v4, 'sqlite_engine', engine)
 

@@ -26,12 +26,16 @@ def episode_runtime_seconds(value):
     return seconds if 0 < seconds < 1 << 63 else None
 
 def season_resolutions(rows):
+    return _season_qualities((season, quality, 1) for season, quality in rows)
+
+
+def _season_qualities(rows):
     """Use the recorded format closest to the mean episode height for each season."""
     heights = {'4K': 2160, '1080p': 1080, '720p': 720}
     seasons = defaultdict(Counter)
-    for season, quality in rows:
+    for season, quality, count in rows:
         if season is not None and quality in (*heights, 'Другое'):
-            seasons[int(season)][quality] += 1
+            seasons[int(season)][quality] += count
     result = {}
     for number, counts in seasons.items():
         # Kodi also uses the catch-all for missing heights. Never treat those as zero.
@@ -60,7 +64,10 @@ def setup():
         c.execute(text('CREATE TABLE IF NOT EXISTS seasons_local (id INTEGER PRIMARY KEY,show_id INTEGER,number INTEGER,name TEXT,plot TEXT,poster TEXT)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS episodes_local (id INTEGER PRIMARY KEY,show_id INTEGER,season_id INTEGER,season_number INTEGER,number INTEGER,title TEXT,plot TEXT,premiered TEXT,rating REAL,thumb TEXT,file_path TEXT,resolution TEXT,audio_count INTEGER DEFAULT 0)'))
         c.execute(text('CREATE INDEX IF NOT EXISTS idx_episode_order ON episodes_local(show_id,season_number,number)'))
+        c.execute(text('CREATE INDEX IF NOT EXISTS idx_episode_quality ON episodes_local(show_id,season_number,resolution)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS audio_tracks (media_type TEXT,media_id INTEGER,track_index INTEGER,codec TEXT,channels INTEGER,language TEXT,source TEXT DEFAULT \'kodi\',title TEXT,PRIMARY KEY(media_type,media_id,track_index))'))
+        c.exec_driver_sql("""CREATE INDEX IF NOT EXISTS idx_audio_kodi_stats
+            ON audio_tracks(codec, language, channels) WHERE source='kodi'""")
         c.execute(text("CREATE TABLE IF NOT EXISTS dubbings (id INTEGER PRIMARY KEY AUTOINCREMENT,media_type TEXT NOT NULL CHECK(media_type IN ('movie','episode')),media_id INTEGER NOT NULL,name TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"))
         c.execute(text('CREATE INDEX IF NOT EXISTS idx_dubbings_media ON dubbings(media_type,media_id)'))
         c.execute(text('CREATE TABLE IF NOT EXISTS season_dubbings (id INTEGER PRIMARY KEY AUTOINCREMENT,show_id INTEGER NOT NULL,season_number INTEGER NOT NULL,name TEXT NOT NULL,position INTEGER NOT NULL DEFAULT 0)'))
@@ -280,17 +287,18 @@ def list_shows(q='',page=1,per_page=50,filters='',year_filter='',genre='',sort='
         resolutions = defaultdict(list)
         names = defaultdict(list)
         if rows:
-            episodes = text("""SELECT show_id,season_number,resolution FROM episodes_local
-                WHERE show_id IN :ids ORDER BY show_id,season_number,number""").bindparams(bindparam('ids', expanding=True))
-            for show_id, season, quality in c.execute(episodes, ids):
-                resolutions[show_id].append((season, quality))
+            episodes = text("""SELECT show_id,season_number,resolution,COUNT(*) FROM episodes_local
+                WHERE show_id IN :ids AND season_number > 0
+                GROUP BY show_id,season_number,resolution""").bindparams(bindparam('ids', expanding=True))
+            for show_id, season, quality, count in c.execute(episodes, ids):
+                resolutions[show_id].append((season, quality, count))
             dubbings = text("""SELECT show_id,name FROM season_dubbings_visible
                 WHERE show_id IN :ids GROUP BY show_id,klm_dub_key(name)
                 ORDER BY show_id,MIN(season_number),MIN(position)""").bindparams(bindparam('ids', expanding=True))
             for show_id, name in c.execute(dubbings, ids):
                 names[show_id].append(name)
     for show in rows:
-        show['resolution_summary'] = season_resolution_summary(resolutions[show['id']]) or show.get('resolution')
+        show['resolution_summary'] = summarize_seasons(_season_qualities(resolutions[show['id']])) or show.get('resolution')
         show['dubbing_names'] = names[show['id']]
         show['dubbing_count'] = len(show['dubbing_names'])
     return {'items':rows,'total':total,'page':page,'per_page':per_page,'pages':(total+per_page-1)//per_page,'years':years,'genres':genres,'duplicates_scanning':scanning}
@@ -313,17 +321,24 @@ def tracks_for(media_type,id):
     with sqlite_engine.connect() as c:
         return [dict(r) for r in c.execute(text('SELECT track_index,codec,channels,language,source,title FROM audio_tracks WHERE media_type=:t AND media_id=:id ORDER BY source DESC,track_index'),{'t':media_type,'id':id}).mappings()]
 
-def audio_dashboard():
-    with sqlite_engine.connect() as c:
-        rows=[dict(r) for r in c.execute(text("SELECT codec,channels,language,media_type FROM audio_tracks WHERE source='kodi'")).mappings()]
-    codecs=Counter((r['codec'] or 'Неизвестно').upper() for r in rows)
-    langs=Counter((r['language'] or 'Неизвестно').lower() for r in rows)
-    channels=Counter(str(r['channels'])+' каналов' if r['channels'] else 'Неизвестно' for r in rows)
+def audio_dashboard(connection=None):
+    if connection is None:
+        with sqlite_engine.connect() as db:
+            return audio_dashboard(db)
+    codecs, langs, channels = Counter(), Counter(), Counter()
+    # Keep Unicode case conversion in Python and retain first-seen order for ties.
+    for codec, language, channel_count, count in connection.exec_driver_sql("""
+        SELECT codec, language, channels, COUNT(*) FROM audio_tracks
+        WHERE source='kodi' GROUP BY codec, language, channels ORDER BY MIN(rowid)
+    """):
+        codecs[(codec or 'Неизвестно').upper()] += count
+        langs[(language or 'Неизвестно').lower()] += count
+        channels[f'{channel_count} каналов' if channel_count else 'Неизвестно'] += count
     return {
         'audio_codecs': [{'name': k, 'value': v} for k, v in codecs.most_common()],
         'audio_languages': [{'name': k, 'value': v} for k, v in langs.most_common()],
         'audio_channels': [{'name': k, 'value': v} for k, v in channels.most_common()],
-        'audio_tracks_total': len(rows),
+        'audio_tracks_total': codecs.total(),
     }
 
 
@@ -337,21 +352,23 @@ def migrate_pending_season_dubbings():
         migrate_season_dubbings(show_id)
 
 
-def top_dubbings():
-    migrate_pending_season_dubbings()
-    with sqlite_engine.connect() as connection:
-        return {
-            kind: [dict(row) for row in connection.execute(text(f"""
-                SELECT MIN(d.name) AS name, COUNT(DISTINCT {"COALESCE(media.version_of,media.id)" if kind == "movies" else "media.id"}) AS value
-                FROM {view} d JOIN {table} media ON media.id=d.{owner}
-                GROUP BY klm_dub_key(d.name)
-                ORDER BY value DESC, klm_dub_key(d.name) LIMIT 10
-            """)).mappings()]
-            for kind, view, table, owner in (
-                ("series", "season_dubbings_visible", "shows", "show_id"),
-                ("movies", "movie_dubbings_visible", "movies", "media_id"),
-            )
-        }
+def top_dubbings(connection=None):
+    if connection is None:
+        migrate_pending_season_dubbings()
+        with sqlite_engine.connect() as db:
+            return top_dubbings(db)
+    return {
+        kind: [dict(row) for row in connection.execute(text(f"""
+            SELECT MIN(d.name) AS name, COUNT(DISTINCT {"COALESCE(media.version_of,media.id)" if kind == "movies" else "media.id"}) AS value
+            FROM {view} d JOIN {table} media ON media.id=d.{owner}
+            GROUP BY klm_dub_key(d.name)
+            ORDER BY value DESC, klm_dub_key(d.name) LIMIT 10
+        """)).mappings()]
+        for kind, view, table, owner in (
+            ("series", "season_dubbings_visible", "shows", "show_id"),
+            ("movies", "movie_dubbings_visible", "movies", "media_id"),
+        )
+    }
 
 COLLECTION_SEARCH = "WHERE instr(klm_casefold(COALESCE(c.title,'')), klm_casefold(:q)) > 0"
 

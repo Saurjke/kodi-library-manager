@@ -8,6 +8,7 @@ from app.services import catalog_v4, duplicates, system_service
 @pytest.mark.parametrize("fail_during_write", [False, True])
 def test_failed_sync_keeps_previous_snapshot(tmp_path, monkeypatch, fail_during_write):
     engine = create_engine(f"sqlite:///{tmp_path / 'klm.db'}")
+    event.listen(engine, "connect", sqlite._register_unicode_search)
     monkeypatch.setattr(sqlite, "sqlite_engine", engine)
     monkeypatch.setattr(catalog_v4, "sqlite_engine", engine)
     monkeypatch.setattr(system_service, "sqlite_engine", engine)

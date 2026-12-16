@@ -1,19 +1,28 @@
 import logging
 from threading import Lock
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from anyio import CapacityLimiter, to_thread
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Depends
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import schemas
+from app.db.kodi import KodiCredentials, KodiUnavailable, kodi_engine
 from app.db.sqlite import sqlite_engine
 from app.services import english_titles
+from app.services.dashboard_cache import DashboardCache
 from app.services.system_service import SystemService
 
 router=APIRouter(); system=SystemService()
 logger = logging.getLogger("uvicorn.error")
 sync_lock = Lock()
+dashboard_cache = DashboardCache(sqlite_engine.url.database)
+# Limit only competing page reads. Queued requests do not occupy worker
+# threads, and a slow movie sort cannot hold up series, details or health.
+movie_pages = CapacityLimiter(1)
+show_pages = CapacityLimiter(1)
 
 @router.get('/health')
 def health():
@@ -26,6 +35,33 @@ def health():
     return {"status": "ok"}
 @router.get('/system/status')
 def system_status(include_library:bool=False): return system.kodi_status(include_library)
+
+@router.get("/system/connection")
+def kodi_connection():
+    return kodi_engine.describe()
+
+
+async def connection_input(request: Request):
+    # Avoid echoing the password in framework validation errors.
+    try:
+        return KodiCredentials.model_validate(await request.json())
+    except (ValueError, TypeError):
+        raise HTTPException(422, "kodi_settings_invalid") from None
+
+
+@router.put("/system/connection")
+def save_kodi_connection(credentials: KodiCredentials = Depends(connection_input)):
+    if not sync_lock.acquire(blocking=False):
+        raise HTTPException(409, "sync_in_progress")
+    try:
+        kodi_engine.save(credentials)
+        return kodi_engine.describe()
+    except KodiUnavailable as error:
+        code = str(error)
+        raise HTTPException(500 if code == "kodi_settings_write_failed" else 422, code) from None
+    finally:
+        sync_lock.release()
+
 
 @router.get('/system/runtime')
 def runtime_info():
@@ -74,6 +110,8 @@ def sync():
         raise HTTPException(409, "sync_in_progress")
     try:
         return system.sync()
+    except KodiUnavailable:
+        raise HTTPException(409, "kodi_not_configured") from None
     except Exception:
         logger.exception("Kodi library synchronization failed")
         raise HTTPException(500, "sync_failed") from None
@@ -108,7 +146,12 @@ def available_codecs():
             'movies_details':movie_items, 'series_details':series_items}
 
 @router.get('/movies', response_model=schemas.MediaPage, response_model_exclude_unset=True)
-def movies(q:str|None=None,page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),sort:str='title',filters:str='',collection_id:int|None=None,year:str='',genre:str='',desc:bool=False,group_movies:bool=True): return system.list_movies(q,page,per_page,sort,filters,collection_id,year,genre,desc,group_movies)
+async def movies(q: str | None = None, page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=200),
+                 sort: str = 'title', filters: str = '', collection_id: int | None = None,
+                 year: str = '', genre: str = '', desc: bool = False, group_movies: bool = True):
+    return await to_thread.run_sync(system.list_movies, q, page, per_page, sort, filters,
+                                    collection_id, year, genre, desc, group_movies, limiter=movie_pages)
+
 @router.get('/movies/{movie_id}/related', response_model=schemas.Items[schemas.MediaSummary], response_model_exclude_unset=True)
 def related_movies(movie_id:int, group_movies:bool=True):
     return {'items':system.related_movies(movie_id, group_movies=group_movies)}
@@ -122,7 +165,10 @@ def movie_detail(movie_id:int, group_movies:bool=True):
 
 @router.get('/dashboard')
 def dashboard(include_live:bool=True):
-    return system.dashboard(include_live)
+    if include_live:
+        return system.dashboard(True)
+    body = dashboard_cache.read(lambda: JSONResponse(system.dashboard(False)).body)
+    return Response(body, media_type="application/json")
 
 @router.get('/metadata/titles/refresh', response_model=schemas.TitleRefresh)
 def title_refresh_status():
@@ -136,8 +182,11 @@ def refresh_titles(background_tasks: BackgroundTasks):
 
 from app.services import catalog_v4
 @router.get('/shows', response_model=schemas.MediaPage, response_model_exclude_unset=True)
-def shows(q:str='',page:int=Query(1,ge=1),per_page:int=Query(50,ge=1,le=200),filters:str='',year:str='',genre:str='',sort:str='title',desc:bool=False):
-    return catalog_v4.list_shows(q,page,per_page,filters,year,genre,sort,desc)
+async def shows(q: str = '', page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=200),
+                filters: str = '', year: str = '', genre: str = '', sort: str = 'title', desc: bool = False):
+    return await to_thread.run_sync(catalog_v4.list_shows, q, page, per_page, filters,
+                                    year, genre, sort, desc, limiter=show_pages)
+
 @router.get('/shows/{show_id}/related', response_model=schemas.Items[schemas.MediaSummary], response_model_exclude_unset=True)
 def related_shows(show_id:int):
     return {'items':catalog_v4.related_shows(show_id)}

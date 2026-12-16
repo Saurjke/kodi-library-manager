@@ -2,6 +2,35 @@
 
 All project changes, with the newest release first.
 
+## v1.19.1 — Local artwork and audio scan reports
+
+- KLM stores catalog artwork on the server and refreshes it when the image changes in Kodi.
+- Tabs switch between folders and scan history. Results appear directly on the page.
+- Sidebar utility icons use the main accent color, and dropdown options show a pointer cursor.
+- Removed the divider between the database name and username in Kodi settings.
+
+## v1.19.0 — Dashboard and catalog performance
+
+- The dashboard reuses statistics until the local database changes. Kodi connection status is checked separately.
+- Movie and series lists load faster, including searches by primary and alternate titles.
+- Audio statistics, season quality and replacement candidates are calculated faster.
+
+## v1.18.2 — Settings layout
+
+- A divider separates server settings from the database account fields.
+- The Scan for dubs toggle moved to the Home settings.
+
+## v1.18.1 — Connection form and tooltips
+
+- Username and password share one row on wide screens. A mask indicates a saved password.
+- Settings and history icons match the sidebar. Tooltips use their rendered width to stay inside the window.
+
+## v1.18.0 — Kodi connection settings
+
+- Check and save the Kodi database connection in Settings. A setup guide opens on first launch without connection details.
+- Hide dub scanning independently of viewing and editing dubs.
+- Settings and release history now open from two icon buttons in the sidebar.
+
 ## v1.17.1 — Updated dialogs
 
 - All dialogs keep the heading and footer in view as you scroll. The primary action is on the right.

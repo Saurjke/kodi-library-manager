@@ -61,3 +61,28 @@ def test_movie_alias_search_keeps_filters_and_pagination(catalog):
     filtered = search(q="Into the Blue", year="2005")
     assert [item["id"] for item in filtered["items"]] == [1]
     assert filtered["total"] == 1
+
+
+def test_search_updates_on_rename_new_alias_and_expiry(catalog):
+    search = system_service.SystemService().list_movies
+    assert search(q="blue ocean")["total"] == 1
+    with sqlite.sqlite_engine.begin() as db:
+        db.exec_driver_sql("UPDATE movies SET title='Залив', original_title='The Bay', tmdb_id='71' WHERE id=1")
+        db.exec_driver_sql("""INSERT INTO wikidata_title_cache(lookup_key,title,original_english,retry_after)
+            VALUES ('movie:tt0042:71','Shore',1,?)""", (time()+600,))
+    assert search(q="blue ocean")["total"] == 0
+    for query in ("ЗАЛИВ", "the bay", "shore"):
+        assert search(q=query)["total"] == 1
+    with sqlite.sqlite_engine.begin() as db:
+        db.exec_driver_sql("UPDATE wikidata_title_cache SET retry_after=1 WHERE title='Shore'")
+    assert search(q="shore")["total"] == 0
+
+
+def test_grouped_episode_counts_keep_weighted_season_quality(catalog):
+    with sqlite.sqlite_engine.begin() as db:
+        db.exec_driver_sql("""INSERT INTO episodes_local(id,show_id,season_number,resolution) VALUES
+            (1,1,0,'720p'),(2,1,1,'4K'),(3,1,1,'1080p'),(4,1,1,'1080p'),
+            (5,1,2,'4K'),(6,1,2,'1080p'),(7,1,2,NULL)""")
+    item = catalog_v4.list_shows(q="Имя сериала")["items"][0]
+    assert item["resolution_summary"] == "1080p / 4K"
+    assert item["resolution_summary"] == catalog_v4.show_detail(1)["resolution_summary"]

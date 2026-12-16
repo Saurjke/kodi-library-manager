@@ -1,3 +1,4 @@
+from functools import lru_cache
 from sqlalchemy import create_engine, text, event
 from app.core.config import settings
 from pathlib import Path
@@ -14,9 +15,11 @@ def _register_unicode_search(dbapi_connection, connection_record):
     from app.services.english_titles import cache_key
     dbapi_connection.create_function('klm_casefold', 1, _unicode_casefold, deterministic=True)
     dbapi_connection.create_function('klm_title_cache_key', 3, cache_key, deterministic=True)
-    dbapi_connection.create_function('klm_dub_key', 1, name_key, deterministic=True)
-    dbapi_connection.create_function('klm_dub_excluded', 1, excluded_dubbing_name, deterministic=True)
-    dbapi_connection.create_function('klm_dub_type', 1, dubbing_type_for_name, deterministic=True)
+    # Studio names repeat across movies and seasons. Cache only the pure text
+    # transformations, never a user's edited track list.
+    dbapi_connection.create_function('klm_dub_key', 1, lru_cache(512)(name_key), deterministic=True)
+    dbapi_connection.create_function('klm_dub_excluded', 1, lru_cache(512)(excluded_dubbing_name), deterministic=True)
+    dbapi_connection.create_function('klm_dub_type', 1, lru_cache(512)(dubbing_type_for_name), deterministic=True)
 
 
 def init_local_db():
@@ -27,12 +30,13 @@ def init_local_db():
     # New columns/tables are added incrementally; existing user metadata remains intact.
     from app.services.catalog_v4 import setup
     from app.services.audio_scan import setup as setup_audio_scan
-    from app.services.english_titles import setup as setup_english_titles
+    from app.services.english_titles import setup as setup_english_titles, setup_search_indexes
     from app.services.duplicates import index_table
     setup()
     with sqlite_engine.begin() as connection:
         connection.execute(text('BEGIN IMMEDIATE'))
         setup_audio_scan(connection)
         setup_english_titles(connection)
+        setup_search_indexes(connection)
         for table in ('movies', 'shows'):
             index_table(connection, table)

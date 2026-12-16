@@ -3,13 +3,17 @@ import {cursorTipFromKeyboardFocus, cursorTipFromMouse, titleTipPosition, type C
 
 type Tip = TitleTipPosition & {text:string};
 const bindings = new WeakMap<HTMLElement, {text:string; controller:AbortController}>();
-const tipWidth = 280;
+// CSS clamps horizontally using the rendered width of the popover.
+const cursorWidth = 0;
 let anchor:HTMLElement|null = null;
 export const controlTooltip = shallowRef<Tip|null>(null);
 
 export function hideControlTooltip() {
   anchor=null;
   controlTooltip.value=null;
+}
+export function dismissControlTooltipOnEscape(event:KeyboardEvent) {
+  if(event.key==='Escape')hideControlTooltip();
 }
 export function dismissControlTooltip(event:PointerEvent) {
   if(anchor&&event.target instanceof Node&&!anchor.contains(event.target))hideControlTooltip();
@@ -31,16 +35,15 @@ export const vControlTooltip:ObjectDirective<HTMLElement,string> = {
       if (anchor===el) hideControlTooltip();
     }
     function follow(event:PointerEvent) {
-      if (event.pointerType!=='touch') show(cursorTipFromMouse(event,tipWidth));
+      if (event.pointerType!=='touch') show(cursorTipFromMouse(event,cursorWidth));
     }
     el.addEventListener('pointerenter',follow,options);
     el.addEventListener('pointermove',follow,options);
     el.addEventListener('pointerleave',hide,options);
-    el.addEventListener('focus',event=>show(cursorTipFromKeyboardFocus(event,tipWidth)),options);
+    el.addEventListener('focus',event=>show(cursorTipFromKeyboardFocus(event,cursorWidth)),options);
     el.addEventListener('blur',hide,options);
-    el.addEventListener('keydown',event=>{if(event.key==='Escape')hide();},options);
     el.addEventListener('pointerup',event=>{
-      if(event.pointerType==='touch'&&el.hasAttribute('data-tooltip-touch'))show(cursorTipFromMouse(event,tipWidth));
+      if(event.pointerType==='touch'&&el.hasAttribute('data-tooltip-touch'))show(cursorTipFromMouse(event,cursorWidth));
     },options);
   },
   updated(el,binding) {

@@ -3,6 +3,7 @@ import {computed, watch} from 'vue';
 import {ArrowUpRight, ChevronLeft, ChevronRight} from '@lucide/vue';
 import Odometer from './Odometer.vue';
 import PosterImage from './PosterImage.vue';
+import {artworkUrl} from './artwork';
 import {locale, t} from './i18n';
 
 const groups = [
@@ -95,7 +96,7 @@ function caption(item:ReplacementCandidate){
    </div>
    <div v-if="visible.length" class="replacement-list">
     <button v-for="item in visible" :key="item.media_type+':'+item.id" type="button" class="replacement-item" @click="emit('open',item)">
-     <PosterImage :src="item.poster" :alt="item.title||''"/>
+     <PosterImage :src="artworkUrl(item.media_type,item.id,'poster',item.poster)" :alt="item.title||''"/>
      <span class="replacement-info">
       <b>{{item.title||t('Без названия')}}</b>
       <small>{{caption(item)}}</small>

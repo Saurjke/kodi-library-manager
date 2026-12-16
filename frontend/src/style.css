@@ -353,8 +353,7 @@ select option{background:var(--palette-ink-89);color:var(--palette-ink-70)}
 .dark-select-portal button{height:auto!important;min-height:35px!important;line-height:1.4;white-space:normal;text-align:left}
 
 /* v0.19.7 — timeline, collection hero, season pager geometry */
-.app>aside button.settings-trigger {background:transparent;font-size:14px;text-align:left;width:100%;cursor:pointer}
-.app>aside button.settings-trigger:hover {background:var(--secondary-action-hover-fill)}
+.app>aside button.settings-trigger {cursor:pointer}
 .sidebar-footer{margin-top:auto;padding-top:22px;border-top:1px solid var(--palette-line-90);display:grid;gap:11px}
 .sidebar-footer .version{margin:0;padding-left:12px;font-size:11px;color:var(--palette-ink-125)}
 .changelog-nav{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:10px;border:1px solid transparent;text-decoration:none;color:var(--palette-ink-126);font-weight:600;transition:background var(--motion-interactive),border-color var(--motion-interactive),color var(--motion-interactive)}
@@ -531,7 +530,7 @@ aside .nav-watching{color:var(--palette-ink-47)}
 aside .nav-new{color:var(--palette-ink-46)}
 aside .nav-anime{color:var(--palette-ink-48)}
 aside .nav-cartoons{color:var(--palette-ink-179)}
-aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
+aside .changelog-nav>.klm-icon{color:var(--palette-ink-176)}
 /* Year filter + sort share one trigger and one popover; title/rating keep direct sort. */
 .catalog-table th:has(.table-filter-popover){white-space:nowrap}
 .catalog-table th:has(.table-filter-popover) .th-inner{display:inline-flex;align-items:center;gap:3px}
@@ -1541,7 +1540,7 @@ aside .changelog-nav>.klm-icon{color:var(--palette-ink-180)}
 :root[data-theme="light"] aside .nav-icon.nav-new{color:var(--nav-light-new)}
 :root[data-theme="light"] aside .nav-icon.nav-anime{color:var(--nav-light-anime)}
 :root[data-theme="light"] aside .nav-icon.nav-cartoons{color:var(--nav-light-cartoons)}
-:root[data-theme="light"] aside .changelog-nav>.klm-icon{color:var(--palette-ink-301)}
+:root[data-theme="light"] aside .changelog-nav>.klm-icon{color:var(--nav-light-home)}
 /* Technological stack and analytics must never inherit dark surfaces. */
 :root[data-theme="light"] .klm-platform-card,
 :root[data-theme="light"] .klm-platform-host,
@@ -2371,4 +2370,51 @@ html{scrollbar-gutter:stable}
   .app>aside .brand{margin-bottom:12px;padding-bottom:12px}
   .app>aside .brand-logo{width:110px;height:110px}
   .app>aside nav .nav-heading{margin-top:12px}
+}
+
+/* Sidebar utilities use the same visual states as the navigation. */
+.app > aside .sidebar-footer {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+.app > aside .sidebar-footer .changelog-nav {
+  background:transparent;
+  width:100%;
+  margin:0;
+  padding:0;
+  justify-content:center;
+}
+.app > aside .sidebar-footer .changelog-nav:is(:hover,:focus-visible,.active) {
+  background:var(--palette-surface-108);
+  border-color:var(--palette-line-91);
+}
+.app > aside .sidebar-footer .changelog-nav > .klm-icon {
+  flex:none;
+  width:19px;
+  height:19px;
+}
+@media(max-width:850px) {
+  .app > aside .sidebar-footer {gap:3px}
+  .app > aside .sidebar-footer .changelog-nav {min-height:38px;height:38px}
+  .app > aside .sidebar-footer .changelog-nav:is(:hover,:focus-visible,.active) {
+  background:var(--palette-surface-108);
+  border-color:var(--palette-line-91);
+}
+.app > aside .sidebar-footer .changelog-nav > .klm-icon {width:16px;height:16px}
+}
+.header-actions .kodi-connection-action {cursor:pointer}
+.header-actions .kodi-connection-action:hover {
+  background:var(--secondary-action-hover-fill);
+  border-color:var(--secondary-action-hover-border);
+}
+
+/* Use the tooltip's own width to fit it at the sides of the viewport. */
+.klm-title-tooltip.klm-control-tip {
+  --tip-shift-x:clamp(calc(12px - var(--tip-x)), -50%, calc(100vw - 12px - var(--tip-x) - 100%));
+  left:var(--tip-x);
+  box-sizing:border-box;
+  transform:translate(var(--tip-shift-x), -100%);
+}
+.klm-title-tooltip.klm-control-tip[data-below] {
+  transform:translate(var(--tip-shift-x), 0);
 }

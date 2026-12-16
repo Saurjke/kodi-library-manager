@@ -5,6 +5,7 @@ from app.services.analytics_helpers import rating_group_index
 from app.services.hdr_analytics import hdr_bucket
 from app.services.replacements import replacement_candidates
 from app.repositories.kodi_repository import KodiRepository
+from app.db.kodi import KodiUnavailable
 from app.db.sqlite import sqlite_engine
 from app.services import duplicates
 from app.services.catalog_filters import MOVIE_DUB_COUNT, VIDEO_CODEC_LABELS, canonical_video_codec, catalog_facets, catalog_order, video_filter_clauses
@@ -61,9 +62,11 @@ class SystemService:
                 }
             info=self.kodi.database_info()
             return {"connected":True, **info, "movie_count":self.kodi.movie_count(), "error":None}
+        except KodiUnavailable:
+            error = "kodi_not_configured"
         except Exception:
-            logger.exception("Could not check the Kodi connection")
-            return {"connected":False,"database":None,"mariadb_version":None,"movie_count":None,"error":"kodi_unavailable"}
+            error = "kodi_unavailable"
+        return {"connected":False,"database":None,"mariadb_version":None,"movie_count":None,"error":error}
     def sync_status(self, include_overview=False):
         with sqlite_engine.connect() as c:
             c.exec_driver_sql("BEGIN")
@@ -261,7 +264,7 @@ class SystemService:
     def dashboard(self, include_live=True):
         from collections import Counter
         from datetime import datetime
-        from app.services.catalog_v4 import audio_dashboard, top_dubbings
+        from app.services.catalog_v4 import audio_dashboard, migrate_pending_season_dubbings, top_dubbings
         live = None
         live_error = None
         if include_live:
@@ -270,13 +273,19 @@ class SystemService:
             except Exception:
                 logger.exception("Could not load live Kodi library counts")
                 live_error = "kodi_unavailable"
+        # Migrate before the read transaction. All counts and charts must refer
+        # to one catalog even when a sync commits during a dashboard request.
+        migrate_pending_season_dubbings()
         with sqlite_engine.connect() as c:
+            c.exec_driver_sql("BEGIN")
             rows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,resolution,video_codec,hdr,hdr_detail,rating,play_count,date_added,set_id,file_path FROM movies WHERE version_of IS NULL")).mappings()]
             state = c.execute(text("SELECT source_db,synced_at FROM sync_state WHERE id=1")).mappings().first()
             shows = [dict(r) for r in c.execute(text("SELECT id,title,poster,year,genres,rating,resolution FROM shows")).mappings()]
-            episodes = c.execute(text("SELECT show_id,file_path,resolution FROM episodes_local")).mappings()
+            episode_count = c.exec_driver_sql("SELECT COUNT(*) FROM episodes_local").scalar_one()
+            episodes = c.exec_driver_sql("SELECT show_id,file_path,resolution FROM episodes_local").mappings()
             candidates = replacement_candidates(rows, shows, episodes)
-            episode_count = c.execute(text("SELECT COUNT(*) FROM episodes_local")).scalar_one()
+            audio = audio_dashboard(c)
+            dubbings = top_dubbings(c)
             movies_with_dubbings = c.execute(text("SELECT COUNT(DISTINCT COALESCE(m.version_of,m.id)) FROM movie_dubbings_visible d JOIN movies m ON m.id=d.media_id")).scalar_one()
         resolutions=Counter(); codecs=Counter(); hdr=Counter(); decades=Counter(); genres=Counter(); ratings=Counter()
         codec_labels = {**VIDEO_CODEC_LABELS, 'hevc': 'HEVC / H.265', None: 'Неизвестно'}
@@ -342,6 +351,6 @@ class SystemService:
             'missing_rating':unrated,
             'replacement_total':len(candidates), 'replacement_candidates':candidates,
             'has_cached_data':bool(state),
-            'top_dubbings':top_dubbings(),
-            **audio_dashboard(),
+            'top_dubbings':dubbings,
+            **audio,
         }

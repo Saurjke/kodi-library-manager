@@ -6,8 +6,9 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.routes import router
+from app.api.routes import dashboard_cache, router
 from app.api.audio_scan import router as audio_scan_router
+from app.api.artwork import router as artwork_router
 from app.db.sqlite import init_local_db
 from app.services.audio_scan import mark_interrupted
 from app.services.duplicates import schedule_scan
@@ -23,12 +24,16 @@ async def lifespan(app: FastAPI):
     logger.info("Local SQLite catalog initialized in %.2fs", monotonic() - started)
     mark_interrupted()
     schedule_scan()
-    yield
+    try:
+        yield
+    finally:
+        dashboard_cache.close()
 
 
-app = FastAPI(title="Kodi Library Manager API", version="1.17.1", lifespan=lifespan)
+app = FastAPI(title="Kodi Library Manager API", version="1.19.1", lifespan=lifespan)
 app.include_router(router, prefix="/api")
 app.include_router(audio_scan_router, prefix="/api")
+app.include_router(artwork_router, prefix="/api")
 
 
 @app.middleware("http")

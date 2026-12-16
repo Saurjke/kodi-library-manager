@@ -32,7 +32,7 @@ Kodi Library Manager (KLM) reads Kodi's video library from MariaDB and keeps a l
 You need Docker with Compose and network access to the MariaDB database used by Kodi. Use an account with read access to that database.
 
 1. Download and unpack the LIGHT ZIP from [GitHub Releases](https://github.com/Saurjke/kodi-library-manager/releases). The ZIP includes the production frontend.
-2. Copy `.env.example` to `.env`. Set the MariaDB host, port, database name, user, and password. Use the actual Kodi database name for your installation, such as `MyVideos150`.
+2. If you need to configure the KLM server, copy `.env.example` to `.env`. You can configure the Kodi database from the web interface after startup.
 3. KLM binds to `127.0.0.1:8080` on the server by default. To use it from another device on a trusted LAN, set `KLM_BIND_IP` to the NAS's LAN address. Start the services from the project directory.
 
    ```sh
@@ -40,7 +40,7 @@ You need Docker with Compose and network access to the MariaDB database used by 
    docker compose ps
    ```
 
-4. Open port `8080` on the configured address and choose **Sync**. The first successful sync populates the local catalog.
+4. Open port `8080` on the configured address and follow the setup guide. Choose **Sync** after connecting to populate the local catalog.
 
 Keep this service on a trusted network. For remote use, put it behind a VPN or an authenticated HTTPS reverse proxy that protects both the site and `/api/`. When the proxy runs on the NAS, keep the loopback binding and forward the original `Host` and request scheme via `X-Forwarded-Proto`. For Docker Engine versions before 28.0.0, verify that other devices on the LAN cannot reach ports intended to remain local. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
@@ -54,11 +54,21 @@ KLM includes its standard badges and three light-theme FR Badges packs: Black & 
 
 To roll back, stop the new deployment and start the old one from the backup directory. Changes made after the upgrade stay in the new directory's data.
 
+## Kodi connection
+
+On first launch without Kodi database settings, the setup guide asks for the server address, port, database name, username, and password. You can set this up later in Settings → Kodi connection. KLM can start and browse its local catalog while Kodi is offline. Run Sync after connecting to import the library.
+
+Settings saved in the browser interface apply to the KLM server and take precedence over Kodi settings in `.env`. KLM stores them beside its local SQLite database in `kodi-connection.json`. Include it in private backups of `storage`. Running without a `.env` file uses Docker Compose 2.24 or later.
+
 ## Russian and English titles
 
 Use **Refresh data** on the dashboard to look up missing titles in [Wikidata](https://www.wikidata.org/) using TMDB or IMDb IDs from Kodi. Once the refresh finishes, media detail pages display the available Russian or English subtitle immediately.
 
 The background request sends only identifiers, and results are stored locally. Set `KLM_WIKIDATA_ENABLED=false` in `.env` to disable external lookups while keeping saved titles. A TMDB token is unnecessary.
+
+## Artwork cache
+
+KLM saves posters, backdrops and episode thumbnails as WebP files in `storage/images/artwork` when you browse the catalog. Saved artwork works offline. After a sync, KLM checks a changed Kodi artwork URL the next time it is requested. If the URL stays the same, KLM checks the source on the first request after a day. It serves the saved copy if the download fails. The cache has a 512 MiB storage budget.
 
 ## Scan audio tracks
 

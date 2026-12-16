@@ -1,12 +1,12 @@
 export const defaultOptions={
  themeSwitch:true, languageSwitch:true, customBadges:true, platform:true, replacements:true,
- groupMovies:true, dubbings:true, smart:true, watching:true, new:true, anime:true, cartoons:true,
+ groupMovies:true, dubbings:true, audioScan:true, smart:true, watching:true, new:true, anime:true, cartoons:true,
  releaseNotes:true,
 };
 export type Options=typeof defaultOptions;
 export const optionsKey='klm_options_v1';
 export type ThemeMode='light'|'dark'|'system';
-export type SettingsSection='appearance'|'badges'|'dashboard'|'catalog'|'smart'|'about';
+export type SettingsSection='appearance'|'badges'|'dashboard'|'catalog'|'smart'|'connection'|'about';
 export const smartKeys=['watching','new','anime','cartoons'] as const;
 export function smartEnabled(options:Options,key:string){
  return options.smart && smartKeys.some(k=>k===key&&options[k]);
