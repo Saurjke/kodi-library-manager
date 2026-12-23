@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {Moon,Sun,Monitor,Palette,Tag,House,Library,SlidersHorizontal,Info,RotateCcw,Check,ArrowUpRight,Database} from '@lucide/vue';
 import DialogHeading from './DialogHeading.vue';
+import {saveKodiConnection,type SavedConnection} from './kodiConnection';
 import SettingsToggle from './SettingsToggle.vue';
 import KodiConnectionFields, {type ConnectionFields} from './KodiConnectionFields.vue';
 import MediaQualityBadge from './MediaQualityBadge.vue';
 import {t} from './i18n';
 import {badgeOptionsByTheme,badgeUrl,defaultOptions,smartKeys,type Preferences,type SettingsSection} from './preferences';
 
-const props=defineProps<{preferences:Preferences; initial:SettingsSection; version:string; setup?:boolean}>();
+const props=defineProps<{preferences:Preferences; initial:SettingsSection; version:string}>();
 const emit=defineEmits<{apply:[value:Preferences]; cancel:[]; connected:[]}>();
 const dialog=ref<HTMLDialogElement>();
 const content=ref<HTMLElement>();
@@ -25,27 +26,22 @@ const system=matchMedia('(prefers-color-scheme: dark)');
 const dark=ref(system.matches);
 const badgeTheme=computed(()=>draft.value.theme==='system'?(dark.value?'dark':'light'):draft.value.theme);
 const activeTitle=computed(()=>sections.find(([key])=>key===page.value)![1]);
-type SavedConnection = Partial<ConnectionFields> & {configured:boolean; has_password?:boolean};
 const server=ref<SavedConnection>();
 const fields=ref<ConnectionFields>({host:'',port:3306,database:'',username:''});
 const password=ref('');
-const wizardStep=ref<1|2|3>(1);
 const connectionLoading=ref(false);
 const connectionSaving=ref(false);
 const connectionError=ref('');
 const connectionSaved=ref(false);
+const databases=ref<string[]>([]);
+watch([fields,password],()=>{
+ connectionSaved.value=false;
+ connectionError.value='';
+ databases.value=[];
+},{deep:true,flush:'sync'});
 const keepsPassword=computed(()=>server.value?.configured &&
  fields.value.host===server.value.host && fields.value.port===server.value.port &&
  fields.value.username===server.value.username);
-const connectionMessages:Record<string,string>={
- kodi_settings_invalid:'Проверьте адрес, порт, имя базы и пользователя.',
- kodi_password_required:'Укажите пароль для этой учётной записи.',
- kodi_access_denied:'База данных отказала в доступе. Проверьте пользователя, пароль и права чтения.',
- kodi_schema_invalid:'База Kodi не найдена или в ней нет нужных таблиц. Проверьте имя базы.',
- kodi_unavailable:'Сервер базы данных недоступен. Проверьте адрес, порт и сеть.',
- kodi_settings_write_failed:'Не удалось сохранить подключение на сервере KLM.',
- sync_in_progress:'Дождитесь завершения синхронизации и повторите попытку.',
-};
 function close(){
  if(!connectionSaving.value)emit('cancel');
 }
@@ -65,43 +61,25 @@ async function loadConnection(){
   connectionLoading.value=false;
  }
 }
-async function advanceStep(step:1|2|3){
- wizardStep.value=step;
- await nextTick();
- content.value?.scrollTo(0,0);
- const focusTarget=content.value?.querySelector<HTMLElement>(step===3?'h3':'input');
- focusTarget?.focus();
-}
 async function saveConnection(){
  if(!server.value||connectionSaving.value)return;
- if(props.setup&&wizardStep.value===1){
-  await advanceStep(2);
-  return;
- }
  connectionSaving.value=true;
  connectionError.value='';
  connectionSaved.value=false;
+ databases.value=[];
  try{
-  const response=await fetch('/api/system/connection',{
-   method:'PUT',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({
-    ...fields.value,
-    password:password.value || (keepsPassword.value?null:''),
-   }),
-  });
-  if(!response.ok){
-   const error=await response.json().catch(()=>null);
-   connectionError.value=connectionMessages[error?.detail]??'Не удалось сохранить подключение на сервере KLM.';
+  const result=await saveKodiConnection(fields.value,password.value || (keepsPassword.value?null:''));
+  if(!result.ok){
+   databases.value=result.databases;
+   connectionError.value=result.message;
    return;
   }
-  server.value=await response.json();
+  const saved=result.data;
+  server.value=saved;
+  fields.value.database=saved.database??fields.value.database;
   password.value='';
   connectionSaved.value=true;
   emit('connected');
-  if(props.setup)await advanceStep(3);
- }catch{
-  connectionError.value='Не удалось сохранить подключение на сервере KLM.';
  }finally{
   connectionSaving.value=false;
   await nextTick();
@@ -129,21 +107,17 @@ function reset(){
 
 <template>
  <dialog ref="dialog" class="release-dialog preferences" aria-labelledby="prefs-title" @cancel.prevent="close">
-  <DialogHeading title-id="prefs-title" :title="t(setup?'Подключение Kodi':'Настройки')"
+  <DialogHeading title-id="prefs-title" :title="t('Настройки')"
    :close-disabled="connectionSaving" @close="close"/>
-  <div class="settings-body" :class="{'settings-setup':setup}">
-   <nav v-if="!setup" class="settings-nav" :aria-label="t('Разделы настроек')">
+  <div class="settings-body">
+   <nav class="settings-nav" :aria-label="t('Разделы настроек')">
     <button v-for="[key,label,icon] in sections" :key="key" type="button" :data-section="key"
      :disabled="connectionSaving" :aria-current="page===key?'page':undefined" @click="select(key)">
      <component :is="icon" :size="18" aria-hidden="true"/>{{t(label)}}
     </button>
    </nav>
    <section ref="content" class="settings-content" aria-labelledby="settings-page">
-    <template v-if="setup">
-     <p class="setup-progress">{{t('Шаг {0} из 3',wizardStep)}}</p>
-     <h3 id="settings-page" tabindex="-1">{{t(wizardStep===1?'Сервер Kodi':wizardStep===2?'Учётная запись базы данных':'Kodi подключен')}}</h3>
-    </template>
-    <h3 v-else id="settings-page">{{t(activeTitle)}}</h3>
+    <h3 id="settings-page">{{t(activeTitle)}}</h3>
     <template v-if="page==='appearance'">
      <h4>{{t('Тема интерфейса')}}</h4>
      <div class="pref-choices" role="group" :aria-label="t('Тема интерфейса')">
@@ -203,20 +177,22 @@ function reset(){
     </template>
     <template v-else-if="page==='connection'">
      <p v-if="connectionLoading" role="status">{{t('Загружаем настройки…')}}</p>
-     <p v-else-if="setup&&wizardStep===3">
-      {{t('Перейдите на главную и запустите синхронизацию, чтобы загрузить медиатеку.')}}
-     </p>
      <form v-else-if="server" id="kodi-connection-form" class="connection-form"
        :aria-busy="connectionSaving" @submit.prevent="saveConnection">
-      <p v-if="setup&&wizardStep===1" class="connection-help">{{t('Укажите адрес сервера MariaDB или MySQL и имя видеобазы Kodi. Подключение можно настроить позже.')}}</p>
-      <p v-else-if="!setup" class="connection-help">{{t('KLM проверит данные и применит подключение сразу после сохранения. Эти настройки действуют на весь сервер KLM.')}}</p>
+      <p class="connection-help">{{t(server.source==='environment'
+       ?'Сейчас используются параметры окружения. После сохранения настройки KLM получат приоритет над .env.'
+       :'Изменения применяются сразу для всего сервера KLM. Сохранённые здесь настройки имеют приоритет над .env.')}}</p>
       <KodiConnectionFields :fields="fields" :password-saved="!!(keepsPassword&&server.has_password)"
-        :step="setup&&wizardStep!==3?wizardStep:null" :disabled="connectionSaving" v-model:password="password"/>
+        :step="null" :disabled="connectionSaving" v-model:password="password"/>
      </form>
      <p v-if="connectionError" role="alert" class="connection-result error">{{t(connectionError)}}</p>
-     <p v-else-if="connectionSaved&&!setup" role="status" class="connection-result pref-note">
-      <Check :size="16" aria-hidden="true"/>{{t('Подключение проверено и сохранено.')}}
+     <p v-else-if="connectionSaved" role="status" class="connection-result pref-note">
+      <Check :size="16" aria-hidden="true"/>{{t('Подключена база {0}. Запустите синхронизацию на главной.',server?.database)}}
      </p>
+     <div v-if="databases.length" class="pref-choices">
+      <button v-for="name in databases" :key="name" type="button"
+       @click="fields.database=name">{{name}}</button>
+     </div>
     </template>
     <template v-else>
      <div class="pref-brand"><img src="/klm-logo.png" alt="" width="58" height="58"><div><strong>Kodi Library Manager</strong><small>{{version}}</small></div></div>
@@ -227,15 +203,10 @@ function reset(){
    </section>
   </div>
   <div v-if="page==='connection'" class="release-actions">
-   <button v-if="setup&&wizardStep!==3" type="button" class="dialog-reset"
-     :disabled="connectionSaving" @click="close">{{t('Настроить позже')}}</button>
-   <button v-if="setup&&wizardStep===2" type="button" class="release-secondary"
-     :disabled="connectionSaving" @click="advanceStep(1)">{{t('Назад')}}</button>
-   <button v-if="!setup" type="button" class="release-secondary" :disabled="connectionSaving"
+   <button type="button" class="release-secondary" :disabled="connectionSaving"
      @click="close">{{t('Закрыть')}}</button>
-   <button v-if="setup&&wizardStep===3" type="button" class="primary" @click="close">{{t('Готово')}}</button>
-   <button v-else-if="server" type="submit" form="kodi-connection-form" class="primary" :disabled="connectionSaving">
-    {{t(connectionSaving?'Проверяем подключение…':setup&&wizardStep===1?'Продолжить':'Проверить и сохранить')}}
+   <button v-if="server" type="submit" form="kodi-connection-form" class="primary" :disabled="connectionSaving">
+    {{t(connectionSaving?'Проверяем подключение…':'Проверить и сохранить')}}
    </button>
    <button v-else-if="!connectionLoading" type="button" class="primary" @click="loadConnection">{{t('Повторить')}}</button>
   </div>
@@ -267,9 +238,6 @@ dialog.preferences {
 .settings-nav button[aria-current] {background:var(--action-accent);color:white}
 .settings-nav button[aria-current] svg {color:inherit}
 .settings-content {padding:25px 30px}
-.settings-setup {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.preferences:has(.settings-setup) {width:min(560px,calc(100vw - 32px));height:fit-content}
-.settings-content .setup-progress {margin:0 0 6px;color:var(--chart-axis-label);font-size:12px}
 .connection-form {margin-top:12px}
 .preferences .connection-form .connection-help {
  font-size:13px;
@@ -304,7 +272,6 @@ dialog.preferences {
 .pref-link:hover {text-decoration:underline}
 @media(max-width:740px){
  .settings-body {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
- .settings-body.settings-setup {grid-template-rows:minmax(0,1fr)}
  .settings-nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:0;
   border-bottom:1px solid var(--surface-border);padding:8px 12px}
  .settings-nav button {white-space:normal;justify-content:center;line-height:1.15;gap:5px}

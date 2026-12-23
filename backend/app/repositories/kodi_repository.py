@@ -4,6 +4,27 @@ from itertools import batched
 from sqlalchemy import bindparam, text, inspect
 from app.db.kodi import kodi_engine
 
+
+def catalog_statement(connection, template):
+    """Resolve optional fields against this database, including upgraded schemas."""
+    # Only SQL literals defined here may fill these slots. Kodi 20/21 have
+    # the HDR type, but no detailed profile or season synopsis.
+    fields = {}
+    if "{hdr}" in template:
+        columns = {c["name"].lower() for c in inspect(connection).get_columns("streamdetails")}
+        hdr = "sd.strHdrType" if "strhdrtype" in columns else "NULL"
+        detail = "NULL"
+        if "strhdrdetail" in columns:
+            hdr = f"CONCAT(COALESCE({hdr},''),' ',COALESCE(sd.strHdrDetail,''))"
+            detail = """(SELECT GROUP_CONCAT(DISTINCT sd.strHdrDetail SEPARATOR ', ')
+                         FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0)"""
+        fields.update(hdr=hdr, hdr_detail=detail)
+    if "{season_plot}" in template:
+        columns = {c["name"].lower() for c in inspect(connection).get_columns("seasons")}
+        fields["season_plot"] = "s.plot" if "plot" in columns else "NULL"
+    return text(template.format_map(fields))
+
+
 class KodiRepository:
     def database_info(self):
         with kodi_engine.connect() as c:
@@ -68,7 +89,7 @@ class KodiRepository:
     def fetch_movies(self):
         with kodi_engine.connect() as c:
             files = self.movie_files(c)
-            sql = text(f"""SELECT m.idMovie, m.c00 AS title, m.c16 AS original_title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), CASE WHEN f.idFile=m.idFile THEN NULLIF(m.c09, '') END) AS runtime,
+            sql = catalog_statement(c, f"""SELECT m.idMovie, m.c00 AS title, m.c16 AS original_title, m.c01 AS plot, m.c05 AS year_text, m.premiered, m.c12 AS age_rating, COALESCE((SELECT MAX(sd.iVideoDuration) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 AND sd.iVideoDuration>0), CASE WHEN f.idFile=m.idFile THEN NULLIF(m.c09, '') END) AS runtime,
           f.strFilename, f.dateAdded, f.lastPlayed AS last_played, f.playCount, p.strPath, m.idSet AS set_id,
           (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=f.idFile AND b.type=1 AND b.timeInSeconds>0) AS resume_seconds,
           (SELECT GROUP_CONCAT(g.name ORDER BY g.name SEPARATOR ', ') FROM genre_link gl JOIN genre g ON g.genre_id=gl.genre_id WHERE gl.media_id=m.idMovie AND gl.media_type='movie') AS genres,
@@ -78,8 +99,8 @@ class KodiRepository:
           (SELECT a.url FROM art a WHERE a.media_id=m.idMovie AND a.media_type='movie' AND a.type='fanart' LIMIT 1) AS fanart,
           (SELECT MAX(sd.iVideoHeight) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0) AS video_height,
           (SELECT sd.strVideoCodec FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 LIMIT 1) AS video_codec,
-          (SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(sd.strHdrType,''),' ',COALESCE(sd.strHdrDetail,''))) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0) AS hdr,
-          (SELECT GROUP_CONCAT(DISTINCT sd.strHdrDetail SEPARATOR ', ') FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0 AND sd.strHdrDetail IS NOT NULL) AS hdr_detail,
+          (SELECT GROUP_CONCAT(DISTINCT {{hdr}}) FROM streamdetails sd WHERE sd.idFile=f.idFile AND sd.iStreamType=0) AS hdr,
+          {{hdr_detail}} AS hdr_detail,
           (SELECT u.value FROM uniqueid u WHERE u.media_id=m.idMovie AND u.media_type='movie' AND LOWER(u.type)='imdb' LIMIT 1) AS imdb_id,
           (SELECT u.value FROM uniqueid u WHERE u.media_id=m.idMovie AND u.media_type='movie' AND LOWER(u.type)='tmdb' LIMIT 1) AS tmdb_id,
           linked.idFile AS kodi_file_id, linked.edition AS version_name,

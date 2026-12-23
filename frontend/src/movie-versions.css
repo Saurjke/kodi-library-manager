@@ -1,4 +1,4 @@
-.edition-badge, .edition-title, .edition-heading, .edition-default, .edition-number,
+.edition-badge, .edition-heading, .edition-default, .edition-number,
 .edition-specs, .edition-specs > span, .edition-path {
   display: flex;
   align-items: center;
@@ -24,9 +24,7 @@
   border-color: rgb(175 208 255 / 55%);
   color: #e6f2ff;
 }
-.edition-title { gap: 9px; min-width: 0; }
-.edition-title > span:last-child { min-width: 0; }
-.edition-title small, .wall .edition-filename {
+.wall .edition-filename {
   display: block;
   max-width: 100%;
   overflow: hidden;

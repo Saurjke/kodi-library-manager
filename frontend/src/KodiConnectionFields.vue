@@ -22,27 +22,29 @@ watch(password,value=>{if(!value)visible.value=false;});
 </script>
 
 <template>
- <fieldset v-if="step!==2" class="connection-fields" :disabled="disabled" :aria-label="t('Сервер Kodi')">
+ <fieldset v-if="step!==2" class="connection-fields" :class="{'setup-server':step===1}" :disabled="disabled" :aria-label="t('Сервер Kodi')">
   <label class="connection-field">
    {{t('Адрес сервера')}}
    <input v-model.trim="fields.host" placeholder="192.168.1.10" autocomplete="off" spellcheck="false"
-     required maxlength="253">
+     autocapitalize="none" required maxlength="253">
   </label>
   <label class="connection-field">
    {{t('Порт')}}
-   <input v-model.number="fields.port" type="number" inputmode="numeric" min="1" max="65535" required>
+   <input v-model.number="fields.port" type="number" inputmode="numeric" min="1" max="65535" required
+    :aria-describedby="step===1?'setup-port-hint':undefined">
   </label>
-  <label class="connection-field connection-wide">
-   {{t('Имя базы данных')}}
-   <input v-model.trim="fields.database" placeholder="MyVideos150" autocomplete="off" spellcheck="false"
-     required maxlength="64">
-  </label>
+  <div v-if="step===null" class="connection-field connection-wide">
+   <label for="kodi-db-name">{{t('Имя базы данных')}}</label>
+   <input id="kodi-db-name" v-model.trim="fields.database" :placeholder="t('Найти видеобазу автоматически')" autocomplete="off" spellcheck="false"
+     maxlength="64" aria-describedby="kodi-db-hint">
+   <small id="kodi-db-hint">{{t('Оставьте поле пустым для поиска MyVideos или укажите точное имя базы.')}}</small>
+  </div>
  </fieldset>
  <fieldset v-if="step!==1" class="connection-fields connection-account" :disabled="disabled"
   :aria-label="t('Учётная запись базы данных')">
   <label class="connection-field">
    {{t('Пользователь')}}
-   <input v-model.trim="fields.username" autocomplete="username" required maxlength="128" spellcheck="false">
+   <input v-model.trim="fields.username" autocomplete="username" autocapitalize="none" required maxlength="128" spellcheck="false">
   </label>
   <div class="connection-field">
    <label for="kodi-db-password">{{t('Пароль')}}</label>
@@ -73,6 +75,7 @@ watch(password,value=>{if(!value)visible.value=false;});
 }
 .connection-wide {grid-column:1/-1}
 .connection-account {grid-template-columns:repeat(2,minmax(0,1fr))}
+.setup-server {grid-template-columns:minmax(0,1fr) 100px}
 .connection-fields + .connection-account {margin-block-start:12px}
 .connection-field small {font-size:12px;line-height:1.4;color:var(--chart-axis-label)}
 .connection-secret {position:relative}
@@ -87,5 +90,6 @@ watch(password,value=>{if(!value)visible.value=false;});
 .connection-secret .connection-eye:hover {background:var(--secondary-action-hover-fill)}
 @media(max-width:480px) {
  .connection-fields {grid-template-columns:minmax(0,1fr)}
+ .setup-server {grid-template-columns:minmax(0,1fr) 80px}
 }
 </style>

@@ -157,7 +157,14 @@ class SystemService:
         conditions=[]
         if q:
             conditions.append(title_search_clause('movie', q, params))
-        if year and str(year).isdigit(): conditions.append('year = :year'); params['year']=int(year)
+        if year and str(year).isdigit():
+            conditions.append('year = :year')
+            params['year'] = int(year)
+        elif period := re.fullmatch(r'([0-9]{3}0)-([0-9]{3}9)', str(year)):
+            start, end = map(int, period.groups())
+            if end == start + 9:
+                conditions.append('year BETWEEN :start_year AND :end_year')
+                params.update(start_year=start, end_year=end)
         if genre: conditions.append('genres LIKE :genre'); params['genre']='%'+genre+'%'
         filters=set((filters or '').lower().split(',')) - {''}
         duplicate_filter = 'duplicates' in filters

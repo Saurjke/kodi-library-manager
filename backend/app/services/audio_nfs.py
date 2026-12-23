@@ -22,7 +22,23 @@ READ_LIMIT = 48 * 1024 * 1024
 
 class NfsError(Exception):
     def __init__(self, code: str):
+        super().__init__(code)
         self.code = code
+
+
+def nfs_failure(result, message=b""):
+    # libnfs sometimes returns a generic -1 for a mount failure. Classify
+    # its diagnostic locally, never pass raw server messages to the browser.
+    detail = (message or b"").lower()
+    if result == -errno.EACCES or any(word in detail for word in (b"_acces", b"denied", b"_perm", b"not permitted")):
+        return NfsError("nfs_denied")
+    if result == -errno.ENOENT or b"noent" in detail or b"no such file" in detail:
+        return NfsError("missing")
+    if result in (-errno.ETIMEDOUT, -errno.ECONNREFUSED, -errno.EHOSTUNREACH, -errno.ENETUNREACH) or any(
+        word in detail for word in (b"timed out", b"timeout", b"refused", b"unreachable", b"failed to connect")
+    ):
+        return NfsError("nfs_network")
+    return NfsError("nfs_access")
 
 
 def lan_path(value: str) -> tuple[str, str] | None:
@@ -65,6 +81,8 @@ def library():
         for name, result, arguments in (
             ("nfs_init_context", ctx, ()), ("nfs_destroy_context", None, (ctx,)),
             ("nfs_set_timeout", None, (ctx, integer)), ("nfs_set_version", integer, (ctx, integer)),
+            ("nfs_set_autoreconnect", None, (ctx, integer)), ("nfs_set_readonly", None, (ctx, integer)),
+            ("nfs_get_error", string, (ctx,)),
             ("nfs_mount", integer, (ctx, string, string)),
             ("nfs_open", integer, (ctx, string, integer, c.POINTER(ctx))),
             ("nfs_lstat64", integer, (ctx, string, c.POINTER(FileStat))),
@@ -124,10 +142,16 @@ class Client:
         if not self.ctx:
             raise NfsError("nfs_unavailable")
         self.lib.nfs_set_timeout(self.ctx, RPC_TIMEOUT)
-        self.lib.nfs_set_version(self.ctx, version)
-        if self.lib.nfs_mount(self.ctx, host.encode(), share.encode()) < 0:
+        self.lib.nfs_set_autoreconnect(self.ctx, 1)
+        self.lib.nfs_set_readonly(self.ctx, 1)
+        if self.lib.nfs_set_version(self.ctx, version) < 0:
             self.close()
             raise NfsError("nfs_access")
+        result = self.lib.nfs_mount(self.ctx, host.encode(), share.encode())
+        if result < 0:
+            error = nfs_failure(result, self.lib.nfs_get_error(self.ctx))
+            self.close()
+            raise error
 
     def close(self):
         if self.ctx:
@@ -141,18 +165,20 @@ class Client:
         info = FileStat()
         result = self.lib.nfs_lstat64(self.ctx, path.encode(), c.byref(info))
         if result < 0:
-            raise NfsError("missing" if result == -errno.ENOENT else "nfs_access")
+            raise nfs_failure(result, self.lib.nfs_get_error(self.ctx))
         return info
 
     @contextmanager
     def opened(self, path: str, expected):
         handle = c.c_void_p()
-        if self.lib.nfs_open(self.ctx, path.encode(), os.O_RDONLY | os.O_NOFOLLOW, c.byref(handle)) < 0:
-            raise NfsError("nfs_access")
+        result = self.lib.nfs_open(self.ctx, path.encode(), os.O_RDONLY | os.O_NOFOLLOW, c.byref(handle))
+        if result < 0:
+            raise nfs_failure(result, self.lib.nfs_get_error(self.ctx))
         try:
             info = FileStat()
-            if self.lib.nfs_fstat64(self.ctx, handle, c.byref(info)) < 0:
-                raise NfsError("nfs_access")
+            result = self.lib.nfs_fstat64(self.ctx, handle, c.byref(info))
+            if result < 0:
+                raise nfs_failure(result, self.lib.nfs_get_error(self.ctx))
             if not stat.S_ISREG(info.mode) or info.stamp() != expected:
                 raise NfsError("changed")
 
@@ -160,7 +186,7 @@ class Client:
                 buff = c.create_string_buffer(size)
                 result = self.lib.nfs_pread(self.ctx, handle, buff, size, offset)
                 if result < 0:
-                    raise NfsError("nfs_access")
+                    raise nfs_failure(result, self.lib.nfs_get_error(self.ctx))
                 return buff.raw[:result]
 
             yield read
@@ -177,15 +203,16 @@ def client_for(host: str, share: str, version: int) -> Client:
         failures = getattr(sessions, "failures", None)
         if failures is None:
             failures = sessions.failures = {}
-        if failures.get(key, 0) > monotonic():
-            raise NfsError("nfs_access")
+        expires, code = failures.get(key, (0, None))
+        if expires > monotonic():
+            raise NfsError(code)
         if len(pool) == 4:
             pool.pop(next(iter(pool))).close()
         try:
             pool[key] = Client(host, share, version)
         except NfsError as error:
-            if error.code == "nfs_access":
-                failures[key] = monotonic() + 15
+            if error.code != "nfs_unavailable":
+                failures[key] = monotonic() + 15, error.code
             raise
     return pool[key]
 
@@ -209,19 +236,41 @@ class RemoteFile:
 
 
 def locate(host: str, path: str, folder: str) -> RemoteFile:
+    if not under(path, folder):
+        raise NfsError("unsupported")
     known = next((share for share in exports(host) if under(path, share)), None)
-    choices = [(known or folder, 3)] if known else [(folder, 3), ("/", 4)]
+    # Kodi often points at /volume1/Video/Movies, while only /volume1/Video
+    # is exported. Some NAS hide the export list or advertise v3 but require v4.
+    choices = [(known or folder, 3)]
+    if not known:
+        parent = folder.rpartition("/")[0]
+        if parent and not re.fullmatch(r"/volume\d+", parent, re.I):
+            choices.append((parent, 3))
+    # libnfs encodes v4.0, v4.1 and v4.2 as 4, 41 and 42 respectively.
+    choices.extend(("/", version) for version in (4, 41, 42))
+    mount_errors, file_errors = [], []
     for share, version in choices:
+        client = None
         try:
             client = client_for(host, share, version)
+            info = client.info("/" + path.removeprefix(share).lstrip("/"))
         except NfsError as error:
             if error.code == "nfs_unavailable":
                 raise
+            (file_errors if client is not None else mount_errors).append(error.code)
+            # All v4 dialects use the same NAS port and namespace.
+            if version != 3 and error.code in {"nfs_denied", "nfs_network", "missing"}:
+                break
             continue
-        info = client.info("/" + path.removeprefix(share).lstrip("/"))
         if not stat.S_ISREG(info.mode):
             raise NfsError("unsupported")
         return RemoteFile(host, path, share, version, info.stamp(), info.size)
+    # A lookup on a mounted share is more informative than a different
+    # protocol refusing the mount (for example a v3-only NAS).
+    for errors in (file_errors, mount_errors):
+        for code in ("nfs_denied", "missing", "nfs_network"):
+            if code in errors:
+                raise NfsError(code)
     raise NfsError("nfs_access")
 
 

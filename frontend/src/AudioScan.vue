@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Files, FileUp, Folder, Info, ListChecks, ListX, LoaderCircle, Pencil, Plus, ScanLine, Square, Trash2} from '@lucide/vue';
+import {ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Files, FileUp, Folder, Info, ListChecks, ListX, LoaderCircle, Pencil, Plus, RefreshCw, ScanLine, Square, Trash2} from '@lucide/vue';
 import {dubbingLabel, locale, t} from './i18n';
 import DialogHeading from './DialogHeading.vue';
 
@@ -34,7 +34,7 @@ const reportTab = ref<'results'|'issues'>('results');
 const resultError = ref('');
 const issueError = ref('');
 const reportError = computed(()=>reportTab.value==='results'?resultError.value:issueError.value);
-const retryableIssueCodes = new Set(['missing','unreadable','timeout','changed','playlist_unreadable','nfs_access']);
+const retryableIssueCodes = new Set(['missing','unreadable','timeout','changed','playlist_unreadable','nfs_access','nfs_network','nfs_denied']);
 const error = ref('');
 const scanError = ref('');
 const busy = ref(false);
@@ -98,6 +98,8 @@ const availableIds = computed(() => selectableIds.value.filter(id => folderIds.v
 const selectionLocked = computed(() => scanInProgress.value || loading.value || changingFolders.value);
 const targets = computed(() => folders.value.filter(folder => availableIds.value.includes(folder.id))
  .reduce((sum,folder) => sum + folderCount(folder), 0));
+const scanDisabled = computed(() => selectionLocked.value || busy.value ||
+ (props.folderId ? !selectedFolder.value || !canScanFolder(selectedFolder.value) : !targets.value));
 const fileNumber = computed(() => new Intl.PluralRules(locale.value));
 const stateNames: Record<State,string> = {
  scanning:'Проверяем файлы…', stopping:'Останавливаем проверку…', ready:'Проверка завершена',
@@ -112,6 +114,8 @@ const issueNames: Record<string,string> = {
  probe_unavailable:'На сервере недоступен ffprobe',
  nfs_unavailable:'В сборке бэкенда недоступен клиент NFS.',
  nfs_access:'NAS не разрешает чтение этой папки по NFS или недоступен.',
+ nfs_denied:'NAS отказал в чтении. Проверьте права NFS для клиента KLM.',
+ nfs_network:'Нет ответа от NFS. Проверьте адрес NAS, службу NFS и сетевые правила.',
  nfs_disc:'Для плейлиста Blu-ray нужно подключить папку диска к контейнеру.',
  nfs_read_limit:'Для чтения метаданных этого файла понадобится локальное подключение.',
 };
@@ -407,13 +411,16 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
   <section v-if="!folderId" class="catalog scan-panel" aria-labelledby="scan-folders-heading">
    <div class="scan-heading scan-folders-heading"><h2 id="scan-folders-heading">{{t('Папки для проверки')}}</h2>
     <div class="scan-actions">
+     <button class="release-secondary scan-start-control" type="button" :disabled="scanDisabled" @click="start(true)">
+      <RefreshCw :size="17" aria-hidden="true"/> {{t('Полное сканирование')}}
+     </button>
      <a v-if="currentScanFolder&&scanInProgress" class="primary scan-start-control scan-status-link" :href="folderHref(currentScanFolder)"
        @click.prevent="emit('navigate',currentScanFolder)">
       <LoaderCircle class="scan-spinner" :size="17" aria-hidden="true"/>
       {{t(active && job ? stateNames[job.status] : 'Запускаем проверку…')}}
      </a>
-     <button v-else class="primary scan-start-control" type="button" :disabled="scanInProgress||busy||changingFolders||loading||!targets" @click="start()">
-      <ScanLine :size="17" aria-hidden="true"/> {{t('Сканировать папки')}}
+     <button v-else class="primary scan-start-control" type="button" :disabled="scanDisabled" @click="start()">
+      <ScanLine :size="17" aria-hidden="true"/> {{t('Быстрая сверка')}}
      </button>
     </div>
    </div>
@@ -421,7 +428,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
     <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
     <div class="scan-guide-body">
      <strong id="scan-folders-guide">{{t('Как работает проверка озвучек')}}</strong>
-     <p>{{t('Отметьте папки и нажмите «Сканировать папки». KLM перечитает новые и изменённые файлы и возьмёт результаты для остальных из кэша.') }}</p>
+     <p>{{t('Отметьте папки для проверки. «Быстрая сверка» читает новые и изменённые файлы. «Полное сканирование» заново читает все выбранные файлы без кэша.') }}</p>
      <p>{{t('KLM автоматически сохранит подтверждённые озвучки. Откройте папку, чтобы увидеть ход проверки, сохранённые озвучки и пропущенные файлы.') }}</p>
     </div>
    </div>
@@ -504,16 +511,21 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
       <span class="scan-detail-icon"><Folder :size="22" aria-hidden="true"/></span>
       <div><h2 id="scan-detail-title">{{selectedFolder.title}}</h2><p class="scan-detail-path">{{selectedFolder.path}}</p></div>
      </div>
-     <button class="primary" type="button" :disabled="scanInProgress||busy||loading||!selectedFolder.available||!folderCount(selectedFolder)" @click="start()">
-      <ScanLine :size="17" aria-hidden="true"/> {{t('Сканировать папку')}}
-     </button>
+     <div class="scan-actions">
+      <button class="release-secondary scan-start-control" type="button" :disabled="scanDisabled" @click="start(true)">
+       <RefreshCw :size="17" aria-hidden="true"/> {{t('Полное сканирование')}}
+      </button>
+      <button class="primary scan-start-control" type="button" :disabled="scanDisabled" @click="start()">
+       <ScanLine :size="17" aria-hidden="true"/> {{t('Быстрая сверка')}}
+      </button>
+     </div>
     </div>
     <div class="scan-guide scan-guide-folder" role="note" aria-labelledby="scan-folder-guide">
      <div class="scan-guide-rail"><Info :size="20" aria-hidden="true"/></div>
      <div class="scan-guide-body">
       <strong id="scan-folder-guide">{{t('Что делает проверка этой папки')}}</strong>
-      <p>{{t('«Сканировать папку» проверяет изменения и автоматически сохраняет подтверждённые озвучки. Если остановить проверку, каталог останется прежним.') }}</p>
-      <p>{{t('В итогах проверки видны сохранённые озвучки и проблемные файлы. Во вкладке «Ручная проверка» можно перечитать файл или папку без кэша.') }}</p>
+      <p>{{t('«Быстрая сверка» читает новые и изменённые файлы. «Полное сканирование» заново читает всю папку без кэша.') }}</p>
+      <p>{{t('KLM сохраняет подтверждённые озвучки после завершения проверки. Проблемные файлы появятся во вкладке «Требуют внимания».') }}</p>
      </div>
     </div>
     <dl class="scan-detail-facts">
@@ -582,7 +594,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
    <template v-if="inlineReport">
    <div class="media-tabs scan-detail-tabs" role="group" :aria-label="t('Разделы отчёта')">
     <button type="button" :class="{chosen:reportTab==='results'}" :aria-pressed="reportTab==='results'" @click="reportTab='results'">{{t('Найденные озвучки')}}<span v-if="report" class="scan-tab-count">{{report.total}}</span></button>
-    <button type="button" :class="{chosen:reportTab==='issues'}" :aria-pressed="reportTab==='issues'" @click="reportTab='issues'">{{t('Ручная проверка')}}<span v-if="issues" class="scan-tab-count">{{issues.total}}</span></button>
+    <button type="button" :class="{chosen:reportTab==='issues'}" :aria-pressed="reportTab==='issues'" @click="reportTab='issues'">{{t('Требуют внимания')}}<span v-if="issues" class="scan-tab-count">{{issues.total}}</span></button>
    </div>
   <div class="scan-panel scan-report-body">
    <p v-if="reportError" class="error" role="alert">{{t(errorNames[reportError] || 'Не удалось получить данные проверки.')}}</p>
@@ -634,13 +646,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 
    </template>
    <template v-if="reportTab==='issues'">
-    <div v-if="selectedFolder?.available&&folderCount(selectedFolder)" class="scan-actions">
-     <button class="release-secondary" type="button" :disabled="scanInProgress||busy||loading" @click="start(true)">
-      {{t('Перечитать папку без кэша')}}
-     </button>
-    </div>
     <p v-if="!issues&&!reportError" role="status">{{t('Загружаем результаты…')}}</p>
-    <p v-else-if="issues&&!issues.total">{{t('Файлов для ручной проверки нет.')}}</p>
+    <p v-else-if="issues&&!issues.total">{{t('Нет файлов, требующих внимания.')}}</p>
     <div v-if="issues?.total" class="scan-issues">
      <ul class="scan-issue-list">
       <li v-for="(item,index) in issues.items" :key="issuePage+'/'+index">
@@ -666,7 +673,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
      {{page}} / {{Math.ceil(report.total/30)}}
      <button class="release-secondary" type="button" :disabled="page*30>=report.total" :aria-label="t('Следующая страница')" @click="page++"><ChevronRight :size="18"/></button>
     </nav>
-     <nav v-else-if="reportTab==='issues' && issues && issues.total>30" class="scan-pagination" :aria-label="t('Страницы ручной проверки')">
+     <nav v-else-if="reportTab==='issues' && issues && issues.total>30" class="scan-pagination" :aria-label="t('Страницы списка проблемных файлов')">
       <button class="release-secondary" type="button" :disabled="issuePage<=1" :aria-label="t('Предыдущая страница')" @click="issuePage--"><ChevronLeft :size="18"/></button>
       {{issuePage}} / {{Math.ceil(issues.total/30)}}
       <button class="release-secondary" type="button" :disabled="issuePage*30>=issues.total" :aria-label="t('Следующая страница')" @click="issuePage++"><ChevronRight :size="18"/></button>
@@ -728,8 +735,17 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-panel { display: grid; gap: 1rem; min-width: 0; margin: 0; }
 .scan-heading, .scan-actions, .scan-deltas { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 .scan-heading { justify-content: space-between; }
-.scan-folders-heading { min-height: 40px; }
-.scan-folders-heading .scan-start-control { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 40px; margin: 0; }
+.scan-folders-heading { min-height: var(--action-height); }
+.scan-heading .scan-start-control {
+ display: inline-flex;
+ align-items: center;
+ justify-content: center;
+ gap: .5rem;
+ block-size: var(--action-height);
+ padding-block: 0;
+ margin: 0;
+}
+.scan-start-control > svg { flex: none; }
 .scan-heading h2, .scan-panel p { margin: 0; }
 .scan-guide {
  --scan-guide-accent:#65b5ff;
@@ -772,7 +788,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .scan-detail-tabs { justify-self: start; margin: 0; }
 .scan-source-actions { margin-inline-start: auto; }
-.scan-tab-count { margin-inline-start: .45em; font-variant-numeric: tabular-nums; }
+.scan-tab-count { flex: none; margin-inline-start: .45em; font-variant-numeric: tabular-nums; }
 .scan-report-footer { display: flex; justify-content: flex-end; }
 .scan-detail h3 { margin: 0; }
 .scan-duration { display: inline-flex; align-items: center; gap: .45rem; font-variant-numeric: tabular-nums; }
@@ -842,7 +858,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-current { overflow-wrap: anywhere; }
 @media (max-width: 560px) {
  .scan-detail-tabs { display:flex; max-width:100%; min-width:0; }
- .scan-detail-tabs > button { padding:.55rem .4rem; gap:.25rem; white-space:normal; }
+ .scan-detail-tabs > button { padding:5px .4rem; gap:.25rem; white-space:normal; }
 }
 .scan-row + .scan-row { border-block-start: 1px solid var(--surface-border); }
 .scan-row summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .85rem 0; cursor: pointer; list-style: none; }
@@ -884,7 +900,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
 .scan-retry-file { justify-self: end; }
 .scan-source-dialog .dubbing-rename-field + .dubbing-rename-field { margin-block-start: .85rem; }
 @media (max-width: 550px) {
- .scan-folders-heading { display: grid; grid-template-rows: auto minmax(40px,auto); gap: .5rem; justify-content: stretch; justify-items: start; }
+ .scan-folders-heading { display: grid; grid-template-rows: auto minmax(var(--action-height),auto); gap: .5rem; justify-content: stretch; justify-items: start; }
  .scan-folder { grid-template-columns: auto minmax(0,1fr); gap: .35rem .55rem; }
  .scan-folder-link { grid-template-columns: minmax(0,1fr); gap: .3rem; }
  .scan-folder-link > svg { display: none; }

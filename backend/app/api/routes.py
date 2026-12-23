@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import schemas
-from app.db.kodi import KodiCredentials, KodiUnavailable, kodi_engine
+from app.db.kodi import DatabaseChoiceRequired, KodiCredentials, KodiUnavailable, available_databases, kodi_engine
 from app.db.sqlite import sqlite_engine
 from app.services import english_titles
 from app.services.dashboard_cache import DashboardCache
@@ -49,6 +49,14 @@ async def connection_input(request: Request):
         raise HTTPException(422, "kodi_settings_invalid") from None
 
 
+@router.post("/system/connection/databases")
+def find_kodi_databases(credentials: KodiCredentials = Depends(connection_input)):
+    try:
+        return {"databases": available_databases(credentials)}
+    except KodiUnavailable as error:
+        raise HTTPException(422, str(error)) from None
+
+
 @router.put("/system/connection")
 def save_kodi_connection(credentials: KodiCredentials = Depends(connection_input)):
     if not sync_lock.acquire(blocking=False):
@@ -56,6 +64,8 @@ def save_kodi_connection(credentials: KodiCredentials = Depends(connection_input
     try:
         kodi_engine.save(credentials)
         return kodi_engine.describe()
+    except DatabaseChoiceRequired as error:
+        return JSONResponse({"detail": str(error), "databases": error.names}, status_code=422)
     except KodiUnavailable as error:
         code = str(error)
         raise HTTPException(500 if code == "kodi_settings_write_failed" else 422, code) from None

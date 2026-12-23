@@ -8,13 +8,17 @@
 
 <p align="center"><a href="README.md">Документация на русском</a></p>
 
-Kodi Library Manager (KLM) reads Kodi's video library from MariaDB and keeps a local snapshot in SQLite. Use it to compare media quality, find likely duplicate entries, and keep a catalog of dubbed audio tracks. You can browse the saved library while Kodi is unavailable. Audio edits in KLM are stored locally.
+Kodi Library Manager (KLM) lets you browse Kodi movies, TV shows, and collections in your browser. Compare editions by resolution, HDR format, and codec, find duplicates, and scan audio tracks over NFS or in local folders.
+
+KLM reads **Kodi 20, 21, and 22** video databases on MariaDB or MySQL. A read-only account is enough to sync. A local SQLite snapshot keeps the catalog available when the Kodi server is offline.
+
+[Download LIGHT for NAS](https://github.com/Saurjke/kodi-library-manager/releases/latest) · [Installation](#install-on-a-nas-or-home-server) · [Kodi connection](#kodi-connection) · [Changelog](CHANGELOG.en.md)
 
 ## What you can do
 
 - Browse movies, TV shows, and collections as tables or a poster wall. Each section remembers its view and poster size.
 - Search titles and filter by resolution, HDR format, video codec, year, and genre. Dedicated sections show in-progress titles, recent additions, anime, and animation.
-- Find likely duplicates in the main movie and TV catalogs. KLM compares metadata such as Kodi identifiers, titles, release years, and available artwork, then groups likely matches for review.
+- The Duplicates filter includes Kodi versions and likely duplicate entries matched by IDs, titles, years and artwork. Matches appear as adjacent rows or posters. Open Versions in a movie card to compare its editions.
 - Review library totals, ratings, playback status, and video and audio formats. The replacement list highlights low resolution, obsolete video codecs, and missing technical metadata.
 - Add, rename, and reorder dubs manually or review names found in media files. TV dubs are tracked per season, and film dubs per title.
 - Switch between Russian and English, choose light, dark, or system appearance, and read the release history in either language.
@@ -29,7 +33,7 @@ Kodi Library Manager (KLM) reads Kodi's video library from MariaDB and keeps a l
 
 ## Install on a NAS or home server
 
-You need Docker with Compose and network access to the MariaDB database used by Kodi. Use an account with read access to that database.
+You need Docker with Compose and network access to the MariaDB or MySQL database used by Kodi. Use an account with read access to that database.
 
 1. Download and unpack the LIGHT ZIP from [GitHub Releases](https://github.com/Saurjke/kodi-library-manager/releases). The ZIP includes the production frontend.
 2. If you need to configure the KLM server, copy `.env.example` to `.env`. You can configure the Kodi database from the web interface after startup.
@@ -56,9 +60,23 @@ To roll back, stop the new deployment and start the old one from the backup dire
 
 ## Kodi connection
 
-On first launch without Kodi database settings, the setup guide asks for the server address, port, database name, username, and password. You can set this up later in Settings → Kodi connection. KLM can start and browse its local catalog while Kodi is offline. Run Sync after connecting to import the library.
+On first launch without a configured connection, KLM opens the setup guide. If you choose **Set up later**, select **Connect Kodi** on the dashboard to reopen it.
 
-Settings saved in the browser interface apply to the KLM server and take precedence over Kodi settings in `.env`. KLM stores them beside its local SQLite database in `kodi-connection.json`. Include it in private backups of `storage`. Running without a `.env` file uses Docker Compose 2.24 or later.
+1. **Server** — enter the MariaDB/MySQL server IP address or hostname. The default database port is `3306`. Port `8080` normally serves the KLM website.
+2. **Access** — enter the database username and password, then select **Find databases**. This only requests the available database names.
+3. **Database** — if KLM finds one database, it fills in the name automatically. If several appear, select the one Kodi uses. You can always type a custom name in the **Database name** field. Check the name and select **Connect**. You can sync now or later.
+
+![Kodi setup with a single database selected automatically](docs/screenshots/kodi-setup-en.png)
+
+### Changing connections without a restart
+
+To change an existing connection, open **Settings → Kodi connection**. Leave the database name blank to find accessible `MyVideos` databases. If several appear, select the one Kodi uses. Enter custom names in full. Kodi 20 typically uses `MyVideos121` and Kodi 21 uses `MyVideos131`. For Kodi 22, check the actual name on your server. KLM detects optional HDR and season fields without altering Kodi tables.
+
+Click **Check and save**. A successful check switches the connection immediately. A failed check keeps the previous connection. Run **Sync** on the dashboard to refresh the local catalog. KLM can still display previously imported data while Kodi is offline.
+
+Keep the deployment outside the NAS web root. Both `.env` and `storage/` may contain passwords. `KLM_BIND_IP` sets the web interface address and `KODI_DB_HOST` specifies the database server. Use `docker compose up -d` to apply changes to `.env` without rebuilding. Changes in the interface require no Docker commands.
+
+For environment-only setup, specify `KODI_DB_NAME` explicitly. Without it, first launch opens the setup guide. Settings saved in the browser interface apply to the KLM server and take precedence over Kodi settings in `.env`. KLM stores them beside its local SQLite database in `kodi-connection.json`. Include it in private backups of `storage`. Running without a `.env` file uses Docker Compose 2.24 or later.
 
 ## Russian and English titles
 
@@ -76,14 +94,23 @@ KLM requests smaller TMDB images for catalog cards. If the server has no saved c
 
 1. Sync the library, then open **Audio track scan** from the dashboard. KLM discovers NFS paths already present in Kodi's catalog.
 2. Select the folders you want to scan. Use the edit action to narrow a source to a subfolder, or import the `video` section from Kodi's `sources.xml` to use your defined source names and paths. You can also add a catalog path manually.
-3. Start the scan and open a folder to see progress and elapsed time.
+3. Choose **Quick check** to read new and changed files or **Full scan** to read all selected files again without the cache. Open a folder to see progress and elapsed time.
 4. KLM saves confirmed dubbings automatically when the scan finishes. Open each folder to review its saved dubbings and problem files. An incomplete season keeps its earlier dubbings, and stopping a scan leaves the catalog unchanged.
 
 KLM uses `ffprobe` to read audio metadata. The scanner compares file metadata to reuse cached results for unchanged files. A file that is missing on disk but still listed by Kodi appears in the report. Clean the Kodi library and sync KLM to refresh the catalog. Back up `storage/` to retain the reports, imported dubs, and manual entries.
 
 ### NFS and local media mounts
 
-Direct NFS reads use the standard Compose setup. The NAS must allow the KLM container to read the relevant NFS exports. A read-only local mount is also available for SMB paths, hostname-based paths, supported Blu-ray playlists, and files that hit the direct NFS read limit.
+Direct scanning uses Kodi paths with a private LAN IPv4 address, such as `nfs://192.168.1.10/volume1/Video/Movies/`. KLM tries NFSv3 and falls back to NFSv4 on connection failure. The NAS must grant the KLM client read access to the export and its subdirectories, even when Kodi already has access. For missing files, check the exported path and letter case.
+
+If KLM runs on the media NAS, use a read-only local mount to avoid a network round trip. Set the actual directory and matching Kodi prefix in `.env`:
+
+```dotenv
+KLM_MEDIA_DIR=/volume1/Video
+KLM_AUDIO_SOURCES='[{"name":"Video","kodi":"nfs://192.168.1.10/volume1/Video/","folder":"."}]'
+```
+
+After the initial build, run `docker compose -f docker-compose.yml -f docker-compose.audio-scan.yml up -d`. Keep using both files on subsequent starts and upgrades. Run a full scan to bypass cached results. Local mounts also work for SMB, hostnames and supported Blu-ray playlists.
 
 If the host directory `/volume1/media` contains `series` and `movies`, the corresponding configuration looks like this:
 

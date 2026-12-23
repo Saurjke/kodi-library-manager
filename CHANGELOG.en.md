@@ -2,6 +2,43 @@
 
 All project changes, with the newest release first.
 
+## v1.19.12 — Choosing a Kodi video database
+
+- The setup guide always shows the database name field. Select a detected database to fill it in or type a custom name.
+
+## v1.19.11 — First-time Kodi setup
+
+- The three-step guide finds available video databases and lets you start a sync after connecting.
+
+## v1.19.10 — Kodi connection and NFS scanning
+
+- Sync handles differences in HDR and season descriptions across Kodi 20, 21 and 22 databases.
+- Leave the database name blank to find available MyVideos databases. Once verified, the new connection takes effect without a restart.
+- The scanner tries NFSv4 if NFSv3 fails. The report distinguishes permission, network and file path errors.
+
+## v1.19.9 — One filter for duplicates
+
+- The Duplicates filter shows Kodi versions and likely duplicate entries. Open a movie to view its versions.
+
+## v1.19.8 — Animation chart and movie tables
+
+- The Animation / anime chart is hidden when both sections are disabled.
+- Movie tables no longer show version badges or duplicate filenames.
+
+## v1.19.7 — Disabled buttons
+
+- Disabled buttons have an outline along the outer edge. Button height stays the same when availability changes.
+
+## v1.19.6 — Button height
+
+- Scan header buttons, scan report tabs and the Sync button now share a height of 40 pixels.
+
+## v1.19.5 — Scan modes and release year navigation
+
+- Quick check and Full scan are available at the top of the folder list and of each folder page. Problem files appear under Needs attention.
+- When smart filters are off, the two remaining rating charts fill the section.
+- Selecting a decade in the Release years chart opens the movie catalog filtered to that period.
+
 ## v1.19.4 — Audio scans by folder
 
 - The audio scan page now lists folders only. Open a folder to see progress, detected dubbings and skipped files.

@@ -1,10 +1,77 @@
+import errno
+import stat
 from threading import Event
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 
+from app.services import audio_nfs
 from app.services.audio_nfs import lan_path, range_url
+
+
+@pytest.mark.parametrize("version", [4, 41, 42])
+def test_export_list_does_not_prevent_v4_fallback(monkeypatch, version):
+    monkeypatch.setattr(audio_nfs, "exports", lambda host: ["/volume1/Video"])
+    calls = []
+
+    class Client:
+        def __init__(self, host, share, protocol):
+            calls.append((share, protocol))
+            if protocol != version:
+                raise audio_nfs.NfsError("nfs_access")
+
+        def info(self, path):
+            assert path == "/volume1/Video/Movies/Test.mkv"
+            return audio_nfs.FileStat(mode=stat.S_IFREG, size=34)
+
+    monkeypatch.setattr(audio_nfs, "client_for", Client)
+    remote = audio_nfs.locate("192.168.1.5", "/volume1/Video/Movies/Test.mkv", "/volume1/Video/Movies")
+    assert remote.version == version and remote.size == 34
+    assert calls[0] == ("/volume1/Video", 3)
+    assert calls[-1] == ("/", version)
+
+
+def test_hidden_export_and_subfolder_on_nas(monkeypatch):
+    monkeypatch.setattr(audio_nfs, "exports", lambda host: [])
+
+    class Client:
+        def __init__(self, host, share, version):
+            if share != "/volume1/Video":
+                raise audio_nfs.NfsError("nfs_denied")
+
+        def info(self, path):
+            assert path == "/Movies/Test.mkv"
+            return audio_nfs.FileStat(mode=stat.S_IFREG, size=12)
+
+    monkeypatch.setattr(audio_nfs, "client_for", Client)
+    remote = audio_nfs.locate("192.168.1.5", "/volume1/Video/Movies/Test.mkv", "/volume1/Video/Movies")
+    assert remote.share == "/volume1/Video"
+    with pytest.raises(audio_nfs.NfsError, match="unsupported"):
+        audio_nfs.locate("192.168.1.5", "/volume1/Video/Movies2/Test.mkv", "/volume1/Video/Movies")
+
+
+def test_file_lookup_error_takes_priority_over_unavailable_protocol(monkeypatch):
+    monkeypatch.setattr(audio_nfs, "exports", lambda host: ["/volume1/Video"])
+
+    class Client:
+        def __init__(self, host, share, protocol):
+            if protocol != 3:
+                raise audio_nfs.NfsError("nfs_denied")
+
+        def info(self, path):
+            raise audio_nfs.NfsError("missing")
+
+    monkeypatch.setattr(audio_nfs, "client_for", Client)
+    with pytest.raises(audio_nfs.NfsError, match="missing"):
+        audio_nfs.locate("192.168.1.5", "/volume1/Video/Test.mkv", "/volume1/Video")
+
+
+def test_nfs_error_messages_do_not_leak_server_details():
+    assert audio_nfs.nfs_failure(-1, b"MNT3ERR_ACCES: private path").code == "nfs_denied"
+    assert audio_nfs.nfs_failure(-errno.EACCES).code == "nfs_denied"
+    assert audio_nfs.nfs_failure(-errno.ENOENT).code == "missing"
+    assert audio_nfs.nfs_failure(-errno.ETIMEDOUT).code == "nfs_network"
 
 
 @pytest.mark.parametrize("value", [

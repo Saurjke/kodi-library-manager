@@ -63,6 +63,17 @@ def test_movie_alias_search_keeps_filters_and_pagination(catalog):
     assert filtered["total"] == 1
 
 
+def test_movie_decade_filter_includes_both_boundary_years(catalog):
+    with sqlite.sqlite_engine.begin() as db:
+        db.exec_driver_sql("UPDATE movies SET year=2000 WHERE id=1")
+        db.exec_driver_sql("INSERT INTO movies (id,title,year) VALUES (4,'Before',1999),(5,'After',2010)")
+    search = system_service.SystemService().list_movies
+    result = search(year="2000-2009", sort="year")
+    assert [item["year"] for item in result["items"]] == [2000, 2009]
+    assert result["total"] == 2
+    assert search(year="2009")["total"] == 1
+
+
 def test_search_updates_on_rename_new_alias_and_expiry(catalog):
     search = system_service.SystemService().list_movies
     assert search(q="blue ocean")["total"] == 1

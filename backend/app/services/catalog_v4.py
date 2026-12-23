@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import bindparam, text
 from app.db.kodi import kodi_engine
 from app.db.sqlite import sqlite_engine
+from app.repositories.kodi_repository import catalog_statement
 from app.services import duplicates
 from app.services.audio_probe import DUBBING_TYPES, excluded_dubbing_name, name_key
 from app.services.catalog_filters import SHOW_DUB_COUNT, catalog_facets, catalog_order, video_filter_clauses
@@ -106,7 +107,8 @@ def setup():
         if 'last_played' not in movie_cols:c.execute(text('ALTER TABLE movies ADD COLUMN last_played TEXT'))
 
 def query_all(sql):
-    with kodi_engine.connect() as c:return [dict(x) for x in c.execute(text(sql)).mappings()]
+    with kodi_engine.connect() as c:
+        return [dict(x) for x in c.execute(catalog_statement(c, sql)).mappings()]
 
 def read_extended_catalog():
     # Fetch first; no local data is changed if MariaDB fails.
@@ -125,7 +127,7 @@ def read_extended_catalog():
        (SELECT u.value FROM uniqueid u WHERE u.media_type='tvshow' AND u.media_id=t.idShow AND LOWER(u.type)='imdb' LIMIT 1) imdb_id,
        (SELECT u.value FROM uniqueid u WHERE u.media_type='tvshow' AND u.media_id=t.idShow AND LOWER(u.type)='tmdb' LIMIT 1) tmdb_id
        FROM tvshow t""")
-    seasons=query_all("""SELECT s.idSeason id,s.idShow show_id,s.season number,s.name,s.plot,
+    seasons=query_all("""SELECT s.idSeason id,s.idShow show_id,s.season number,s.name,{season_plot} AS plot,
        (SELECT a.url FROM art a WHERE a.media_type='season' AND a.media_id=s.idSeason AND a.type='poster' LIMIT 1) poster FROM seasons s""")
     episodes=query_all("""SELECT e.idEpisode id,e.idShow show_id,e.idSeason season_id,e.c12 season_number,e.c13 number,e.c00 title,e.c01 plot,e.c05 premiered,e.c09 kodi_runtime,e.idFile,f.dateAdded date_added, f.lastPlayed last_played,
        (SELECT MAX(b.timeInSeconds) FROM bookmark b WHERE b.idFile=e.idFile AND b.type=1 AND b.timeInSeconds>0) resume_seconds,
@@ -134,7 +136,7 @@ def read_extended_catalog():
        CONCAT(COALESCE(p.strPath,''),COALESCE(f.strFilename,'')) file_path,
        (SELECT MAX(sd.iVideoHeight) FROM streamdetails sd WHERE sd.idFile=e.idFile AND sd.iStreamType=0) height,
        (SELECT sd.strVideoCodec FROM streamdetails sd WHERE sd.idFile=e.idFile AND sd.iStreamType=0 LIMIT 1) video_codec,
-       (SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(sd.strHdrType,''),' ',COALESCE(sd.strHdrDetail,''))) FROM streamdetails sd WHERE sd.idFile=e.idFile AND sd.iStreamType=0) hdr
+       (SELECT GROUP_CONCAT(DISTINCT {hdr}) FROM streamdetails sd WHERE sd.idFile=e.idFile AND sd.iStreamType=0) hdr
        FROM episode e LEFT JOIN files f ON f.idFile=e.idFile LEFT JOIN path p ON p.idPath=f.idPath""")
     tracks=query_all("""SELECT 'movie' media_type,m.idMovie media_id,sd.strAudioCodec codec,sd.iAudioChannels channels,sd.strAudioLanguage language
        FROM movie m JOIN streamdetails sd ON sd.idFile=m.idFile AND sd.iStreamType=1

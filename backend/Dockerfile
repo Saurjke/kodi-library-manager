@@ -5,12 +5,12 @@ WORKDIR /build
 RUN python -c "from urllib.request import urlretrieve; urlretrieve('https://codeload.github.com/sahlberg/libnfs/tar.gz/7306d5f9b8d3f3e7841628453132386812ca0ef3', 'libnfs.tar.gz')" \
     && echo '5d70f7f6a5ffe040f095b3fed2eab254793c78d3967ce2fd38863ff562fb6e8f  libnfs.tar.gz' | sha256sum -c - \
     && mkdir src && tar -xzf libnfs.tar.gz -C src --strip-components=1 \
-    && cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=OFF -DENABLE_NFS4_2=OFF \
+    && cmake -S src -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=OFF -DENABLE_NFS4_2=ON \
        -DCMAKE_INSTALL_PREFIX=/opt/nfs -DCMAKE_INSTALL_LIBDIR=lib \
     && cmake --build build --parallel 2 && cmake --install build
 
 FROM python:3.13-slim-trixie
-LABEL org.opencontainers.image.version="1.19.4"
+LABEL org.opencontainers.image.version="1.19.12"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*

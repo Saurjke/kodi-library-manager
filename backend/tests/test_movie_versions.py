@@ -6,6 +6,8 @@ from app.db import sqlite
 from app.repositories import kodi_repository
 from app.services import catalog_v4, duplicates, system_service
 
+read_full_catalog = catalog_v4.read_extended_catalog
+
 
 @pytest.fixture
 def library(tmp_path, monkeypatch):
@@ -60,6 +62,47 @@ def library(tmp_path, monkeypatch):
     yield svc, source, engine
     engine.dispose()
     source.dispose()
+
+
+@pytest.mark.parametrize("revision", [121, 131, 150])
+def test_full_catalog_sync_uses_available_kodi_columns(library, monkeypatch, revision):
+    svc, source, engine = library
+    monkeypatch.setattr(catalog_v4, 'kodi_engine', source)
+    monkeypatch.setattr(catalog_v4, 'read_extended_catalog', read_full_catalog)
+    with source.begin() as c:
+        c.connection.driver_connection.executescript("""
+            CREATE TABLE version(idVersion);
+            CREATE TABLE sets(idSet,strSet,strOverview);
+            CREATE TABLE tvshow(idShow,c00,c09,c01,c05,c13);
+            CREATE TABLE seasons(idSeason,idShow,season,name);
+            CREATE TABLE episode(idEpisode,idShow,idSeason,c12,c13,c00,c01,c05,c09,idFile);
+            CREATE TABLE actor_link(media_type,media_id,actor_id,role,cast_order);
+            CREATE TABLE actor(actor_id,name);
+            INSERT INTO tvshow VALUES (1,'Series',NULL,NULL,'2024',NULL);
+            INSERT INTO seasons VALUES (3,1,1,'Season 1');
+            INSERT INTO episode VALUES (2,1,3,1,1,'Pilot',NULL,'2024','1800',104);
+            INSERT INTO streamdetails(idFile,iStreamType,iVideoHeight,strHdrType)
+              VALUES(104,0,1080,'HDR10');
+        """)
+        c.exec_driver_sql("INSERT INTO version VALUES (?)", (revision,))
+        if revision == 121:
+            c.exec_driver_sql("DROP TABLE videoversion")
+            c.exec_driver_sql("DROP TABLE videoversiontype")
+        if revision < 150:
+            c.exec_driver_sql("ALTER TABLE streamdetails DROP COLUMN strHdrDetail")
+        else:
+            c.exec_driver_sql("UPDATE videoversion SET itemType=itemType+1")
+            c.exec_driver_sql("ALTER TABLE seasons ADD plot TEXT DEFAULT 'Synopsis'")
+            c.exec_driver_sql("UPDATE streamdetails SET strHdrDetail='Profile' WHERE iStreamType=0")
+        c.exec_driver_sql("PRAGMA query_only=ON")
+    assert svc.sync()['synced_count'] == 2
+    with engine.connect() as c:
+        hdr = 'HDR10 Profile' if revision == 150 else 'HDR10'
+        assert c.exec_driver_sql("SELECT hdr FROM shows").scalar_one() == hdr
+        assert c.exec_driver_sql("SELECT hdr, hdr_detail, version_count FROM movies WHERE id=11").one() == (
+            hdr, 'Profile' if revision == 150 else None, 1 if revision == 121 else 2)
+        assert c.exec_driver_sql("SELECT plot FROM seasons_local").scalar_one() == (
+            'Synopsis' if revision == 150 else None)
 
 
 def test_kodi_versions_are_grouped_except_in_duplicates(library):
